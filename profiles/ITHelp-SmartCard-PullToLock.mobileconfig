@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>PayloadContent</key>
+    <array>
+        <dict>
+            <key>PayloadDisplayName</key>
+            <string>SmartCard Walk-Away Lock (Allow Password + Touch ID)</string>
+            <key>PayloadIdentifier</key>
+            <string>tech.it-help.smartcard.walkaway.payload</string>
+            <key>PayloadType</key>
+            <string>com.apple.security.smartcard</string>
+            <key>PayloadUUID</key>
+            <string>549B7A12-3D08-4F81-9E27-A104C9B82E11</string>
+            <key>PayloadVersion</key>
+            <integer>1</integer>
+            <key>allowSmartCard</key>
+            <true/>
+            <key>UserPairing</key>
+            <true/>
+            <key>checkCertificateTrust</key>
+            <integer>0</integer>
+            <key>oneCardPerUser</key>
+            <false/>
+            <key>enforceSmartCard</key>
+            <false/>
+            <key>tokenRemovalAction</key>
+            <integer>1</integer>
+        </dict>
+    </array>
+    <key>PayloadDescription</key>
+    <string>Enables PIV SmartCard unlock and removal-lock policy while preserving macOS password and Touch ID fallback (enforceSmartCard=false).</string>
+    <key>PayloadDisplayName</key>
+    <string>IT Help San Diego — Zero-Lockout SmartCard Policy</string>
+    <key>PayloadIdentifier</key>
+    <string>tech.it-help.smartcard.walkaway</string>
+    <key>PayloadOrganization</key>
+    <string>IT Help San Diego Inc.</string>
+    <key>PayloadRemovalDisallowed</key>
+    <false/>
+    <key>PayloadScope</key>
+    <string>System</string>
+    <key>PayloadType</key>
+    <string>Configuration</string>
+    <key>PayloadUUID</key>
+    <string>C8E14B20-90F4-4A63-B712-8E432D109F55</string>
+    <key>PayloadVersion</key>
+    <integer>1</integer>
+</dict>
+</plist>
