@@ -55,6 +55,8 @@ public enum Event: Equatable, Sendable {
     case verified(TokenID, generation: UInt64, Verification)
     case timer(TimerKey)
     case screenUnlocked
+    /// The system reported the screen locked. Used only to confirm a lock this guard asked for.
+    case screenLocked
     case willSleep
     case didWake
     case rescan
@@ -117,7 +119,7 @@ public struct GuardConfig: Equatable, Sendable {
     public var wakeSettle: TimeInterval = 5.0
     /// Waits before each check that a requested lock really happened. The lock counts as failed
     /// only if the screen is still unlocked at the last check and no unlock was seen in between.
-    public var lockCheckDelays: [TimeInterval] = [1.0, 2.0]
+    public var lockCheckDelays: [TimeInterval] = [1.0, 2.0, 4.0]
     /// Waits between certificate reads while the system is still publishing them (sum 30.75 s).
     public var retryDelays: [TimeInterval] = [0.25, 0.5, 1, 2, 4, 8, 15]
     /// Interval between pairing checks for a readable token that is not paired yet.
@@ -149,13 +151,13 @@ public struct GuardCore: Sendable {
     public let config: GuardConfig
     public let lockAvailable: Bool
 
-    private var phases: [TokenID: Phase] = [:]
-    private var knownPaired: Set<TokenID> = []
-    private var pendingRemoval: [TokenID: UInt64] = [:]
-    private var wakeSettling: UInt64?
+    private(set) var phases: [TokenID: Phase] = [:]
+    private(set) var knownPaired: Set<TokenID> = []
+    private(set) var pendingRemoval: [TokenID: UInt64] = [:]
+    private(set) var wakeSettling: UInt64?
     private var lockCheck: UInt64?
     private var lockFailureUnacknowledged = false
-    private var counter: UInt64 = 0
+    private(set) var counter: UInt64 = 0
 
     public init(lockAvailable: Bool, config: GuardConfig = GuardConfig()) {
         self.lockAvailable = lockAvailable
@@ -357,6 +359,11 @@ public struct GuardCore: Sendable {
                 out.append(.log("Key \(id) was armed but is absent after unlock; disarmed."))
             }
             reverifyUnarmed(env, &out)
+
+        case .screenLocked:
+            if lockCheck != nil {
+                confirmLock(&out)
+            }
 
         case .rescan:
             reverifyUnarmed(env, &out)

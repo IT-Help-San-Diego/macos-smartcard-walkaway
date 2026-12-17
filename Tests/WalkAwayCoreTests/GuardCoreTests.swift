@@ -384,7 +384,9 @@ final class GuardCoreTests: XCTestCase {
         s.send(.start)
         s.insert(key, .matched)
         s.pull(key)
-        s.advance(4)
+        s.advance(6.9)
+        XCTAssertEqual(s.failed, 0, "not reported before the last check")
+        s.advance(1.5)
         XCTAssertEqual(s.locks.count, 1)
         XCTAssertEqual(s.failed, 1)
         XCTAssertEqual(s.core.display, .lockFailed)
@@ -420,13 +422,26 @@ final class GuardCoreTests: XCTestCase {
         XCTAssertEqual(s.confirmed, 1)
     }
 
+    func testLockNotificationConfirmsEvenIfTheLockStateKeyNeverReadsLocked() {
+        let s = Sim()
+        s.lockWorks = false // the lock-state key never reads locked...
+        s.send(.start)
+        s.insert(key, .matched)
+        s.pull(key)
+        s.advance(0.6)
+        s.send(.screenLocked) // ...but the system's lock notification arrives
+        s.advance(10)
+        XCTAssertEqual(s.failed, 0)
+        XCTAssertEqual(s.confirmed, 1)
+    }
+
     func testSuccessfulLockClearsAnEarlierFailure() {
         let s = Sim()
         s.lockWorks = false
         s.send(.start)
         s.insert(key, .matched)
         s.pull(key)
-        s.advance(4)
+        s.advance(9)
         XCTAssertEqual(s.core.display, .lockFailed)
         s.lockWorks = true
         s.insert(key, .matched)

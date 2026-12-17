@@ -64,7 +64,7 @@ Lock-on-removal utilities for macOS have rich prior art — most notably [**MacL
 
 The guard is two pieces, split so that the part that decides when to lock can be tested without a Mac:
 
-- **`Sources/WalkAwayCore`: the decisions.** A small state machine with no AppKit, no CryptoTokenKit and no clock. Events go in (key inserted, key removed, slept, woke, unlocked, a timer fired), effects come out (check this key, lock, wake the display). It is covered by unit tests and by a bounded exhaustive check; see [`docs/VERIFICATION.md`](docs/VERIFICATION.md) for what that does and does not establish.
+- **`Sources/WalkAwayCore`: the decisions.** A small state machine with no AppKit, no CryptoTokenKit and no clock. Events go in (key inserted, key removed, slept, woke, unlocked, a timer fired), effects come out (check this key, lock, wake the display). It is covered by unit tests, a bounded exhaustive check, and a Lean 4 model with proofs that is replayed against the Swift code in CI; see [`docs/VERIFICATION.md`](docs/VERIFICATION.md) for what that does and does not establish.
 - **`Sources/SmartCardGuard`: the macOS shell.** A menu-bar accessory (no Dock icon) that watches tokens with `TKTokenWatcher`, feeds the core, carries out its effects, and keeps the menu bar and a state file in step with it. It makes no lock decisions of its own.
 
 What it does:
@@ -73,7 +73,7 @@ What it does:
 2. **Says when it is not protecting you.** The menu-bar icon is a shield when armed and an open lock when no paired key is in. Whenever a key is plugged in but the guard is *not* armed, or something is wrong, words appear next to the icon (`Checking`, `Unarmed`, `Lock off`, `Check lock`). **Check Setup…** in the menu lists what is and is not in order, in plain language. A one-time welcome explains the icon on first run.
 3. **Keeps trying to arm.** Certificate reads are retried over about 30 s (`0.25 s → 15 s`) while macOS is still publishing them at login, pairing is polled for 2 minutes after an insertion, and after that a plugged-in, unarmed key is rechecked every 30 s for as long as it stays in. That recheck is the only recurring timer; it does not run while the guard is armed or no key is in.
 4. **Stays armed through sleep.** A key pulled just before sleep locks at once. A key that was armed before sleep and is absent 5 s after wake locks, even if macOS never reported the removal. Removals reported in those first 5 s are judged at the end of them, so slow dock re-enumeration does not lock a Mac whose key never left. Outside that window a removal must last `400 ms` to count.
-5. **Checks that the lock happened.** After asking macOS to lock, the guard looks at the lock state 1 s and 3 s later. If the screen never reports locked (and you did not unlock in between), the menu bar shows `Check lock` and a dialog tells you when it happened. *(On the one test system so far — Apple M4 Max, macOS 27.3, YubiKey 5Ci fw 5.2.6 — pull-to-lock took about 0.43–0.45 s in three timed trials and idle CPU read `0.0%`.)*
+5. **Checks that the lock happened.** After asking macOS to lock, the guard looks at the lock state 1 s, 3 s and 7 s later and listens for the system's lock notification. If the screen never reports locked (and you did not unlock in between), the menu bar shows `Check lock` and a dialog tells you when it happened. *(On the one test system so far — Apple M4 Max, macOS 27.3, YubiKey 5Ci fw 5.2.6 — pull-to-lock took about 0.43–0.45 s in three timed trials and idle CPU read `0.0%`.)*
 6. **Reports its real state to scripts.** `ithelp-smartcard-guard --status [--json]` reads what the *running* guard last recorded, checks that the process is alive, and says `AGENT_NOT_RUNNING` when it is not. Run as root (as MDM agents do) it reports on the user at the console. Exit codes: `0` armed, `1` running but not armed, `2` error state, `3` guard not running.
 
 **API surface, in full:**
@@ -82,7 +82,7 @@ What it does:
 - **Three undocumented macOS interfaces:**
   1. `SACLockScreenImmediate` in `/System/Library/PrivateFrameworks/login.framework` (resolved with `dlopen`/`dlsym`). If it cannot be resolved the guard **does not arm** and shows `Lock off`, rather than falling back to a screen saver that may not ask for a password.
   2. The `CGSSessionScreenIsLocked` key in the dictionary returned by the public `CGSessionCopyCurrentDictionary()`.
-  3. The `com.apple.screenIsUnlocked` distributed notification, used only as a prompt to recheck keys. Any process can post it; all that can cause is another check. If it stops arriving, the 30 s recheck covers for it.
+  3. The `com.apple.screenIsUnlocked` / `com.apple.screenIsLocked` distributed notifications. "Unlocked" is used only as a prompt to recheck keys; "locked" only to confirm a lock the guard itself just requested. Any process can post them. If "unlocked" stops arriving, the 30 s recheck covers for it.
 
 ---
 
@@ -113,18 +113,28 @@ macOS local SmartCard login requires the **PIV (NIST SP 800-73)** applet over US
 # or: ./scripts/install.sh --no-menubar
 ```
 
-### Option B: Provision PIV Certificates on a Specific YubiKey + Pair + Install
+### Option B: Get a YubiKey Ready, Pair It, and Install
 
 ```bash
 ./scripts/provision-key.sh --serial <YOUR_YUBIKEY_SERIAL>
 ```
 
-Safety gates in `provision-key.sh`:
-- Requires explicit `--serial <SERIAL>` (run without arguments to list connected keys).
-- Inspects `ykman piv info` and **refuses** if any PIV slot already holds a certificate unless `--wipe-existing-piv` is explicitly passed.
-- Requires typing the exact serial string interactively before resetting the PIV applet (FIDO2 passkeys, OATH, OpenPGP, and OTP are untouched).
-- Says what it is doing at each of 7 steps, and if it stops part-way it says what state the key is in.
-- Saves the random 8-digit backup PIV PUK in the **macOS Login Keychain** and reads it back *before* setting it on the key (`service = tech.it-help.smartcard-walkaway.piv-puk`) — copy it into `1Password` immediately so recovery never depends on a single Mac.
+A YubiKey has several separate compartments. This script only ever touches the smart-card (PIV) one. Website passkeys and their PIN, authenticator codes, OpenPGP and OTP are never read, changed or erased.
+
+| Your key | What to run | What happens |
+|---|---|---|
+| PIV compartment is empty | `--serial <SERIAL>` | Sets it up: certificates, your PIN, a recovery code |
+| Already has PIV certificates you use | `--serial <SERIAL> --use-existing-piv` | Keeps everything. Nothing is erased. Pairs and installs |
+| Has PIV certificates you want replaced | `--serial <SERIAL> --wipe-existing-piv` | Erases PIV only, then sets it up |
+
+Without one of the two flags, a key that already holds PIV certificates is left alone.
+
+What the script does for you:
+- Shows the key and its PIV contents before changing anything, and asks you to type the serial before erasing.
+- Explains the PIN before asking for it: the factory PIN is `123456`, it is separate from the website/passkey PIN, three wrong tries block it, and forgetting it never locks you out of the Mac.
+- Saves the 8-digit recovery code (PUK) in the **macOS Login Keychain** and reads it back *before* setting it on the key, then walks you through filing it where you keep passwords: 1Password, Apple Passwords, or Chrome/Google Password Manager.
+- Numbers its 7 steps, and if it stops part-way it says what state the key is in.
+- Ends by saying plainly whether the key is paired and the guard is armed.
 
 ### Check Health / Uninstall
 
@@ -132,6 +142,7 @@ Safety gates in `provision-key.sh`:
 ~/.local/libexec/ithelp-smartcard-guard --status          # exit 0 armed, 1 not armed, 2 error, 3 not running
 ~/.local/libexec/ithelp-smartcard-guard --status --json
 swift test                                                # unit tests + bounded exhaustive check of the lock logic
+./scripts/test-provision-flow.sh                          # provisioning decisions, against stand-in tools
 ./scripts/uninstall.sh
 ```
 

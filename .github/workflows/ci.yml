@@ -39,6 +39,9 @@ jobs:
             exit 1
           fi
 
+      - name: Provisioning decisions, against stand-in tools
+        run: ./scripts/test-provision-flow.sh
+
       - name: Verify provision-key.sh refuses missing --serial
         run: |
           if YKMAN=/usr/bin/true ./scripts/provision-key.sh >/dev/null 2>&1; then
@@ -58,30 +61,48 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install elan and pinned Lean 4 toolchain
+      - name: Install elan and the pinned Lean 4 toolchain
         run: |
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Verify zero sorry or custom axioms and type-check WalkAwayCore.lean
+      - name: Type-check the model and its proofs (no sorry)
         working-directory: lean
         run: |
           if grep -nE '\bsorry\b|^\s*axiom\s+' WalkAwayCore.lean; then
             echo "ERROR: sorry or custom axiom found in WalkAwayCore.lean"
             exit 1
           fi
-          lean WalkAwayCore.lean
+          lean WalkAwayCore.lean 2>&1 | tee check.log
+          if grep -qE 'error|warning' check.log; then
+            echo "ERROR: Lean reported errors or warnings"
+            exit 1
+          fi
 
       - name: Theorems depend only on Lean's standard axioms
         working-directory: lean
         run: |
+          THEOREMS="S1_no_lock_while_paired_key_present S2_no_match_no_lock step_authorized_and_safe pending_survives_or_locks armed_survives_or_locks pending_removal_has_locking_timer owed_lock_is_never_dropped wake_then_settle_locks debounce_locks wakeSettle_locks lock_unavailable_never_locks step_tracked step_timersOK"
           cp WalkAwayCore.lean AxiomCheck.lean
-          for T in S1_no_lock_while_paired_present_unbounded S2_unpaired_never_locks_unbounded step_preserves_authorized_and_safe verified_preserves_pendingRemoval L1_awake_pull_locks L1_unreported_sleep_pull_locks; do
+          COUNT=0
+          for T in $THEOREMS; do
             echo "#print axioms WalkAwayCore.$T" >> AxiomCheck.lean
+            COUNT=$((COUNT + 1))
           done
           lean AxiomCheck.lean | tee axioms.txt
-          test "$(grep -c 'depends on axioms\|does not depend on any axioms' axioms.txt)" -eq 6
+          test "$(grep -c 'depends on axioms\|does not depend on any axioms' axioms.txt)" -eq "$COUNT"
           if grep -o '\[.*\]' axioms.txt | tr -d '[] ' | tr ',' '\n' | grep -vxE 'propext|Quot\.sound|Classical\.choice'; then
             echo "ERROR: a theorem depends on a non-standard axiom (listed above)"
             exit 1
           fi
+
+      - name: Record a trace of real Swift GuardCore calls
+        run: |
+          swift --version
+          WALKAWAY_TRACE_OUT="$PWD/lean/trace.txt" swift test --filter DifferentialTraceTests 2>&1 | tee trace.log
+          grep -E 'Differential trace: [0-9]+ handle' trace.log
+          test -s lean/trace.txt
+
+      - name: Replay the Swift trace through the Lean model
+        working-directory: lean
+        run: lean --run WalkAwayCore.lean trace.txt

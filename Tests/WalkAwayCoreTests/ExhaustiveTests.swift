@@ -35,6 +35,9 @@ struct World {
     var timers: [(at: TimeInterval, seq: Int, key: TimerKey)] = []
 
     // Ghost state used only to state the properties.
+    /// When set, every `GuardCore.handle` call is recorded for the Lean differential check.
+    var trace: [String]?
+
     var owed = false          // P left while armed and unlocked, and has not come back
     var everArmed = false
     var violation: String?
@@ -46,7 +49,11 @@ struct World {
     }
 
     mutating func send(_ event: Event) {
-        for effect in core.handle(event, env: env) {
+        let effects = core.handle(event, env: env)
+        if trace != nil {
+            trace!.append(TraceFormat.line(event: event, env: env, effects: effects, after: core))
+        }
+        for effect in effects {
             switch effect {
             case .verify(let id, let generation):
                 send(.verified(id, generation: generation, read(id)))
@@ -241,5 +248,93 @@ final class ExhaustiveTests: XCTestCase {
             }
         }
         print("Random check: \(steps) steps over 3000 seeded sequences of up to 60 actions.")
+    }
+}
+
+/// One line per `GuardCore.handle` call, in the format `lean/WalkAwayCore.lean` replays.
+/// Keys are numbered 1 (paired, "P") and 2 (unpaired, "U").
+enum TraceFormat {
+    static func number(_ id: TokenID) -> Int { id == World.p ? 1 : 2 }
+    static func list(_ values: [String]) -> String { values.isEmpty ? "-" : values.joined(separator: ",") }
+
+    static func line(event: Event, env: Environment, effects: [Effect], after core: GuardCore) -> String {
+        var kind = "other", id = 0, gen: UInt64 = 0, res = "-"
+        switch event {
+        case .start: kind = "start"
+        case .tokenInserted(let t): kind = "ins"; id = number(t)
+        case .tokenRemoved(let t): kind = "rem"; id = number(t)
+        case .verified(let t, let g, let r):
+            kind = "ver"; id = number(t); gen = g
+            res = r == .matched ? "m" : (r == .unmatched ? "u" : "r")
+        case .timer(.verifyRetry(let t, let g)): kind = "tretry"; id = number(t); gen = g
+        case .timer(.debounce(let t, let g)): kind = "tdeb"; id = number(t); gen = g
+        case .timer(.wakeSettle(let g)): kind = "twake"; gen = g
+        case .timer(.lockCheck), .screenLocked, .acknowledgeLockFailure: kind = "other"
+        case .screenUnlocked: kind = "unlock"
+        case .rescan: kind = "rescan"
+        case .willSleep: kind = "sleep"
+        case .didWake: kind = "wake"
+        }
+        let keys = [World.p, World.u]
+        let locked = effects.contains { if case .lock = $0 { return true } else { return false } }
+        let phases = keys.map { key -> String in
+            switch core.phases[key] {
+            case nil: return "0"
+            case .armed?: return "1"
+            case .unarmed(_, _, _, .checking)?: return "2"
+            case .unarmed(_, _, _, .awaitingUnlock)?: return "3"
+            case .unarmed(_, _, _, .unreadable)?: return "4"
+            case .unarmed(_, _, _, .unpaired)?: return "5"
+            }
+        }
+        let pending = keys.map { core.pendingRemoval[$0] == nil ? "0" : "1" }
+        return [
+            "E", kind, String(id), String(gen), res,
+            env.screenLocked ? "1" : "0",
+            list(env.presentTokens.sorted().map { String(number($0)) }),
+            locked ? "1" : "0", String(core.counter),
+            list(phases), list(pending), core.wakeSettling == nil ? "0" : "1",
+        ].joined(separator: " ")
+    }
+}
+
+final class DifferentialTraceTests: XCTestCase {
+    /// Records real `GuardCore.handle` calls over seeded random runs. With `WALKAWAY_TRACE_OUT`
+    /// set, the trace is written there for `lean --run lean/WalkAwayCore.lean <file>` to replay.
+    func testRecordTraceForLeanModel() throws {
+        var state: UInt64 = 0xD1FF_2026_1217
+        func nextRandom() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+        let actions = World.Action.allCases
+        var lines: [String] = []
+        var kinds = Set<String>()
+        for run in 0..<2000 {
+            var world = World()
+            if run % 50 == 49 { world.core = GuardCore(lockAvailable: false) }
+            lines.append("R \(world.core.lockAvailable ? 1 : 0)")
+            world.trace = []
+            if run % 3 == 0 { world.env.presentTokens = [World.p] }
+            world.send(.start)
+            for _ in 0..<80 {
+                _ = world.apply(actions[Int(nextRandom() % UInt64(actions.count))])
+            }
+            for line in world.trace ?? [] {
+                kinds.insert(String(line.split(separator: " ")[1]))
+            }
+            lines.append(contentsOf: world.trace ?? [])
+        }
+        // Every event kind the Lean model knows must actually occur in the trace.
+        XCTAssertEqual(kinds, ["start", "ins", "rem", "ver", "tretry", "tdeb", "twake", "unlock", "rescan", "sleep", "wake", "other"])
+        XCTAssertGreaterThan(lines.count, 100_000)
+        print("Differential trace: \(lines.count - 2000) handle() calls over 2000 runs.")
+        if let path = ProcessInfo.processInfo.environment["WALKAWAY_TRACE_OUT"] {
+            try lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+            print("Differential trace written to \(path)")
+        }
     }
 }

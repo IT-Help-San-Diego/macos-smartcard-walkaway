@@ -6,7 +6,7 @@ This project locks a screen when a key is pulled. The failure that matters is th
 
 The decision logic is a pure state machine. It is checked three ways, all run by `swift test` and by CI on every pull request.
 
-**Unit tests** (`Tests/WalkAwayCoreTests/GuardCoreTests.swift`): 26 scenarios, including the two regressions found in v0.2.0 (sleep disarming the guard; a stale retry timer cancelling a pending lock).
+**Unit tests** (`Tests/WalkAwayCoreTests/GuardCoreTests.swift`): 27 scenarios, including the two regressions found in v0.2.0 (sleep disarming the guard; a stale retry timer cancelling a pending lock).
 
 **Bounded exhaustive check** (`ExhaustiveTests.swift`): a model with one paired key, one unpaired key, a screen and a clock is driven through every sequence of 17 actions (insert, pull, unreported pull during sleep, sleep, wake, unlock with and without its notification, manual lock, re-scan, spurious insert report, slow certificate publication, and four lengths of waiting) up to a fixed length, from two starting states. After every step four properties are checked:
 
@@ -21,36 +21,37 @@ Result at the time of writing: depth 5 (the CI default), 296,858 states, no viol
 
 **The check was itself checked.** Six bugs were planted one at a time (both v0.2.0 regressions among them); the exhaustive test produced a counterexample for each. A check that cannot fail proves nothing.
 
-**Lean 4 model, safety proved for traces of any length** (`lean/WalkAwayCore.lean`, pinned to `leanprover/lean4:v4.33.0`, type-checked in CI; no `sorry`; `#print axioms` reports only Lean's standard `propext`, `Quot.sound` and `Classical.choice`). The file re-states the lock-emitting part of `GuardCore` as a Lean function over traces `List (Event × Env)` and proves:
+**Lean 4 model with proofs for traces of any length** (`lean/WalkAwayCore.lean`, pinned to `leanprover/lean4:v4.33.0`). CI type-checks it with no errors or warnings, no `sorry`, and `#print axioms` on 13 theorems showing only Lean's standard `propext`, `Quot.sound` and `Classical.choice`.
 
-- `S1_no_lock_while_paired_present_unbounded`: in every state reachable by any sequence of events, when only one key can verify as paired, no step emits a lock while that key is present.
-- `S2_unpaired_never_locks_unbounded`: over any trace in which no verification returns `matched`, no lock is emitted.
-- `verified_preserves_pendingRemoval`: a verification result, stale or not, never clears a pending removal.
+The model mirrors `GuardCore.handle` one event at a time, including the order in which generation numbers are handed out. Proved:
 
-It also contains two **single-scenario lemmas**, which are not liveness proofs:
+| | Theorem | Statement |
+|---|---|---|
+| S1 | `S1_no_lock_while_paired_key_present` | In every reachable state, when only one key can verify as paired, no step emits a lock while that key is present. |
+| S2 | `S2_no_match_no_lock` | Over any trace in which no verification returns `matched`, no lock is emitted. |
+| L1a | `pending_removal_has_locking_timer` | In every reachable state, every pending removal has a scheduled timer whose delivery emits a lock if the key is still absent and the screen unlocked. |
+| L1b | `owed_lock_is_never_dropped` | If a key is armed or has a pending removal, then over any trace in which it stays absent, the screen stays unlocked and nobody unlocks, either a lock is emitted or the key is still owed one. |
+| L1c | `wake_then_settle_locks` | After a wake, the settle timer that the wake schedules emits a lock for any owed key that is absent, even if its removal was never reported. |
 
-- `L1_awake_pull_locks`: armed key removed, then its debounce timer fires with the key absent and the screen unlocked: a lock is emitted.
-- `L1_unreported_sleep_pull_locks`: armed key, wake, then the wake-settle timer fires with the key absent and unlocked: a lock is emitted.
+L1b is the general form of "a stale retry cannot cancel a pending lock": no event of any kind can.
 
-Both fix the exact two events and allow nothing in between. Liveness under interleaved events (L1 and L2 above) rests on the bounded Swift check only.
-
-Limits of the Lean model as written:
-
-- It is a hand-written model, not extracted from the Swift. Its agreement with `GuardCore.swift` is by reading.
-- It leaves out: the re-verification that Swift starts on unlock, re-scan, wake and sleep; clearing an absent key on a retry timer; lock confirmation and its failure state; and time itself (timers are events that may arrive at any moment, which is sound for safety and is why liveness is not provable in it as it stands).
-- `retry_preserves_pendingRemoval` and `rescan_preserves_pendingRemoval` are true but say little: those two events do nothing in the model.
+**The model is tied to the code by replay, not by reading.** `swift test` records 122,388 real `GuardCore.handle` calls over 2,000 seeded random runs (every event kind occurs). `lean --run lean/WalkAwayCore.lean <trace>` replays each call through the Lean `step` function and fails on the first difference in: lock emitted, generation counter, each key's phase, each key's pending removal, and whether a wake is settling. CI runs both halves. Five bugs planted in the Swift core (both v0.2.0 regressions among them) each produced a mismatch.
 
 ### What this does not establish
 
-- The bounded Swift check runs the real `GuardCore.swift`, but only **up to the stated depth**. The Lean proofs cover **all trace lengths**, but only for the two safety properties and only for the Lean model. Neither is a proof that the shipped code satisfies L1 or L2 for all sequences.
-- It assumes macOS behaves as modelled: that `TKTokenWatcher` reports insertions, that removals while awake are reported, and that the lock call locks. None of that is checked here.
-- L1 excludes one case on purpose: a removal that macOS never reports **while awake**. No event-driven design can see that. The guard only catches unreported removals at wake.
+- **That a scheduled timer is delivered.** L1a to L1c say what happens when the timer fires. Delivering it is the macOS shell's job (`Task.sleep`), which is outside the model.
+- **L2 for all sequences.** "A present, readable paired key ends up armed" is checked by the bounded Swift search only.
+- **Anything about time.** The Lean model has no durations. The 0.4 s, 5 s and 30 s figures are covered by the Swift tests.
+- **Agreement beyond the replayed traces.** The replay shows the model and the code agree on those 122,388 calls with two keys. It is evidence, not a proof of equivalence.
+- **What macOS does.** That `TKTokenWatcher` reports insertions, that removals while awake are reported, and that the lock call locks.
+- **An unreported removal while awake.** No event tells the guard about it. The guard only catches unreported removals at wake.
 
 ## 2. Compiled and exercised in CI, not behaviour-tested
 
 - The macOS shell (`Sources/SmartCardGuard`) builds on the GitHub macOS runner with warnings treated as errors.
 - `--status` with no guard running exits `3` and prints `AGENT_NOT_RUNNING` (asserted in CI).
 - `provision-key.sh` refuses to run without `--serial` (asserted in CI).
+- `scripts/test-provision-flow.sh` runs `provision-key.sh` against stand-in versions of `ykman`, `sc_auth`, `security` and the guard and makes 43 checks over 10 situations: a key with certificates is left alone without a flag; `--use-existing-piv` erases nothing; erasing needs the serial typed; only PIV is ever reset; the recovery code is saved and read back before it is set on the key, and is never set if saving fails; AES192 or TDES by firmware; a pairing that never happens is reported as such. This checks the script's decisions. It does not show that the real tools accept the commands.
 
 ## 3. Observed on one Mac only
 
@@ -66,10 +67,12 @@ Each line is a claim the code makes that no test or person has confirmed. Cheape
 
 | Not established | Test |
 |---|---|
-| The 0.3.0 menu bar, welcome dialog, Check Setup dialog and lock-not-confirmed dialog look and behave as intended | Install the branch; click through the menu; pull the key once |
-| The lock state is readable within 3 s of the lock call, so a good lock is never reported as unconfirmed | Pull the key 10 times; the menu's last-lock line should say "confirmed" each time |
+| The 0.3.0 menu bar, welcome dialog (shown once the guard is armed or no key is in), Check Setup dialog and lock-not-confirmed dialog look and behave as intended | Install the branch; click through the menu; pull the key once |
+| The lock is confirmed within 7 s (lock-state key or the system's lock notification), so a good lock is never reported as unconfirmed | Pull the key 10 times; the menu's last-lock line should say "confirmed" each time |
 | Sleep behaviour on real hardware (reported and unreported removals, dock re-enumeration on wake) | Sleep with the key in, pull it, wake; repeat docked; read the log |
-| `provision-key.sh` end to end, including the AES192 branch | Run it on a firmware 5.4+ key (a YubiKey 5C NFC with 5.8) |
+| `provision-key.sh` against a real key, including the AES192 branch | Run it on a firmware 5.4+ key (a YubiKey 5C NFC with 5.8) |
+| `--use-existing-piv` on a key that was set up elsewhere | A key with existing PIV certificates and a known PIN |
+| Filing the recovery code: the 1Password command-line save, and the guided route for Apple Passwords and Chrome | Run each choice once and check the entry exists |
 | `install.sh` on a Mac that has never had the guard | Fresh user account or a second Mac |
 | `--status` when run as root by an MDM agent | `sudo ~/.local/libexec/ithelp-smartcard-guard --status` |
 | Stock macOS removal-lock after a smart-card login at the Login Window (the control for section 3) | Log out, log in with the PIN, guard unloaded, pull the key |

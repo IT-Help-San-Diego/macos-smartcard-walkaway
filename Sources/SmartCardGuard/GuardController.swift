@@ -23,6 +23,7 @@ final class GuardController: NSObject {
     private var lastReadStatus: [String: OSStatus] = [:]
     private var lastWritten: AgentState?
     private var alertShowing = false
+    private var welcomeScheduled = false
 
     private var statusItem: NSStatusItem?
     private var stateMenuItem: NSMenuItem?
@@ -46,12 +47,18 @@ final class GuardController: NSObject {
             setupMenuBar()
         }
 
-        // Undocumented interface 3 of 3. Used only as a prompt to look again; any process can
-        // post it, and all it can cause is another certificate check.
+        // Undocumented interface 3 of 3: the screenIsUnlocked / screenIsLocked notification pair.
+        // Any process can post them. All "unlocked" can cause is another certificate check; all
+        // "locked" can do is mark a lock this guard itself just requested as confirmed.
         DistributedNotificationCenter.default().addObserver(
             forName: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.send(.screenUnlocked) }
+        }
+        DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.send(.screenLocked) }
         }
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
@@ -68,7 +75,6 @@ final class GuardController: NSObject {
             watchForRemoval(of: tokenID)
         }
         send(.start)
-        showWelcomeOnFirstRun()
     }
 
     // MARK: - Events in
@@ -285,6 +291,12 @@ final class GuardController: NSObject {
             StateFile.write(record)
             lastWritten = record
         }
+
+        // The welcome waits for a settled state, so it never lands on top of the macOS pairing
+        // dialog while a freshly provisioned key is still being checked.
+        if state.isArmed || state == .noKey {
+            showWelcomeOnFirstRun()
+        }
     }
 
     // MARK: - Menu actions
@@ -328,10 +340,16 @@ final class GuardController: NSObject {
     }
 
     private func showWelcomeOnFirstRun() {
-        guard showMenuBar, !defaults.bool(forKey: "welcomeShown") else { return }
+        guard showMenuBar, !welcomeScheduled, !defaults.bool(forKey: "welcomeShown") else { return }
+        welcomeScheduled = true
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard let self, !isScreenLocked() else { return }
+            guard let self else { return }
+            // Not now if the screen is locked or the state moved on; the next settled state retries.
+            guard !isScreenLocked(), self.core.display.isArmed || self.core.display == .noKey else {
+                self.welcomeScheduled = false
+                return
+            }
             let armed = self.core.display.isArmed
             let text = """
             Look for the lock icon in the menu bar at the top of the screen.
@@ -347,6 +365,8 @@ final class GuardController: NSObject {
             let choice = self.ask(title: "Walk-Away Guard is running", text: text, buttons: ["OK", "Check Setup…"])
             if choice != nil {
                 self.defaults.set(true, forKey: "welcomeShown")
+            } else {
+                self.welcomeScheduled = false
             }
             if choice == 1 {
                 self.showSetupCheck()
@@ -359,7 +379,7 @@ final class GuardController: NSObject {
         Task { @MainActor [weak self] in
             guard let self else { return }
             let text = """
-            At \(time) your key was pulled, but in the seconds that followed this Mac did not report a locked screen.
+            At \(time) your key was pulled, but over the next 7 seconds this Mac never reported a locked screen.
 
             If you were away from the Mac, treat it as having been unlocked while you were gone.
 
