@@ -20,13 +20,24 @@ jobs:
       - name: Lint MDM configuration profile
         run: plutil -lint profiles/ITHelp-ScreenSaver-ImmediateLock.mobileconfig
 
-      - name: Compile SmartCardGuard (SwiftPM Swift 6 + swiftc -warnings-as-errors)
+      - name: Build (Swift 6, warnings are errors)
+        run: swift build -c release -Xswiftc -warnings-as-errors
+
+      - name: Unit tests for the lock decision logic
+        run: swift test
+
+      - name: Status command reports a guard that is not running
         run: |
-          swift build -c release
-          mkdir -p build
-          swiftc -O -warnings-as-errors src/SmartCardGuard.swift -o build/ithelp-smartcard-guard
-          ./build/ithelp-smartcard-guard --version
-          ./build/ithelp-smartcard-guard --status --json || true
+          BIN="$(swift build -c release --show-bin-path)/ithelp-smartcard-guard"
+          "$BIN" --version
+          set +e
+          "$BIN" --status --json
+          CODE=$?
+          set -e
+          if [ "$CODE" -ne 3 ]; then
+            echo "ERROR: expected exit code 3 (AGENT_NOT_RUNNING) with no guard running, got $CODE"
+            exit 1
+          fi
 
       - name: Verify provision-key.sh refuses missing --serial
         run: |
@@ -37,7 +48,7 @@ jobs:
 
       - name: Verify zero hardcoded home paths
         run: |
-          if grep -rnE '/Users/[a-zA-Z0-9_-]+' src/ scripts/ profiles/ docs/ README.md; then
+          if grep -rnE '/Users/[a-zA-Z0-9_-]+' Sources/ Tests/ scripts/ profiles/ docs/ README.md; then
             echo "ERROR: Hardcoded macOS user path found in repository files"
             exit 1
           fi

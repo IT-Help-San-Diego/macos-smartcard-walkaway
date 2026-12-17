@@ -6,7 +6,17 @@ set -euo pipefail
 LABEL="tech.it-help.smartcard-guard"
 PLIST_PATH="$HOME/Library/LaunchAgents/${LABEL}.plist"
 BIN_PATH="$HOME/.local/libexec/ithelp-smartcard-guard"
+STATE_DIR="$HOME/Library/Application Support/${LABEL}"
 
 launchctl unload "$PLIST_PATH" 2>/dev/null || true
 rm -f "$PLIST_PATH" "$BIN_PATH"
-echo "Uninstalled ${LABEL}. (SmartCard pairing itself is untouched; run 'sudo sc_auth unpair -u \$(whoami)' if you also want to unpair the token.)"
+rm -rf "$STATE_DIR"
+defaults delete "$LABEL" 2>/dev/null || true
+
+echo "Removed the walk-away guard. Pulling your key no longer locks this Mac."
+echo ""
+echo "Left in place on purpose (remove them yourself if you want them gone):"
+echo "  - Your key's pairing with this account:   sudo sc_auth unpair -u \"\$(whoami)\""
+echo "  - Any PIV PUK saved in your login keychain (service tech.it-help.smartcard-walkaway.piv-puk)."
+echo "    Copy it to your password manager before deleting it."
+echo "  - The log:   ~/Library/Logs/ithelp-smartcard-guard.log"

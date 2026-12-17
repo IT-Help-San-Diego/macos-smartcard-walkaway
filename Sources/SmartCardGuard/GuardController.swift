@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Carey James Balboa / IT Help San Diego Inc.
+
+#if os(macOS)
+import AppKit
+import CryptoTokenKit
+import Foundation
+import WalkAwayCore
+
+/// The macOS side of the guard: it watches smart-card tokens, hands every event to `GuardCore`,
+/// carries out what the core decides, and keeps the menu bar and the state file truthful.
+/// It makes no lock decisions of its own.
+@MainActor
+final class GuardController: NSObject {
+    private let watcher = TKTokenWatcher()
+    private var core: GuardCore
+    private let showMenuBar: Bool
+    private let startedAt = Date()
+    private let defaults = UserDefaults(suiteName: guardLabel) ?? .standard
+
+    private var lastLockAt: Date?
+    private var lastLockConfirmed: Bool?
+    private var lastReadStatus: [String: OSStatus] = [:]
+    private var lastWritten: AgentState?
+    private var alertShowing = false
+
+    private var statusItem: NSStatusItem?
+    private var stateMenuItem: NSMenuItem?
+    private var detailMenuItem: NSMenuItem?
+    private var lastLockMenuItem: NSMenuItem?
+
+    init(showMenuBar: Bool) {
+        self.showMenuBar = showMenuBar
+        self.core = GuardCore(lockAvailable: LockBackend.canResolveSymbol())
+        super.init()
+    }
+
+    // MARK: - Start-up
+
+    func start() {
+        Log.write("ithelp-smartcard-guard \(guardVersion) started for user=\(NSUserName()), pairedIdentities=\(pairedTokenHashes().count), lockFunction=\(core.lockAvailable)")
+        if isEnforceSmartCardEnabled() {
+            Log.write("WARNING: this Mac enforces smart-card login (enforceSmartCard=true). Password and Touch ID login are disabled by that policy, not by this guard.")
+        }
+        if showMenuBar {
+            setupMenuBar()
+        }
+
+        // Undocumented interface 3 of 3. Used only as a prompt to look again; any process can
+        // post it, and all it can cause is another certificate check.
+        DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.send(.screenUnlocked) }
+        }
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.send(.willSleep) }
+        }
+        workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.send(.didWake) }
+        }
+
+        watcher.setInsertionHandler { [weak self] tokenID in
+            Task { @MainActor in self?.tokenAppeared(tokenID) }
+        }
+        for tokenID in presentTokens() {
+            watchForRemoval(of: tokenID)
+        }
+        send(.start)
+        showWelcomeOnFirstRun()
+    }
+
+    // MARK: - Events in
+
+    private func presentTokens() -> Set<String> {
+        Set(watcher.tokenIDs.filter { !$0.hasPrefix("com.apple.setoken") })
+    }
+
+    private func tokenAppeared(_ tokenID: String) {
+        guard !tokenID.hasPrefix("com.apple.setoken") else { return }
+        watchForRemoval(of: tokenID)
+        send(.tokenInserted(tokenID))
+    }
+
+    /// Every present token gets a removal handler, paired or not. The core decides what a
+    /// removal means, and it ignores duplicates.
+    private func watchForRemoval(of tokenID: String) {
+        guard watcher.tokenIDs.contains(tokenID) else { return }
+        watcher.addRemovalHandler({ [weak self] removed in
+            Task { @MainActor in self?.send(.tokenRemoved(removed)) }
+        }, forTokenID: tokenID)
+    }
+
+    private func send(_ event: Event) {
+        let environment = Environment(presentTokens: presentTokens(), screenLocked: isScreenLocked())
+        for effect in core.handle(event, env: environment) {
+            perform(effect)
+        }
+        refresh()
+    }
+
+    // MARK: - Effects out
+
+    private func perform(_ effect: Effect) {
+        switch effect {
+        case .verify(let tokenID, let generation):
+            let (result, status) = verifyToken(tokenID)
+            if result == .unreadable, lastReadStatus[tokenID] != status {
+                Log.write("Key \(tokenID): certificates not readable yet (Security status \(status)).")
+            }
+            lastReadStatus[tokenID] = status
+            send(.verified(tokenID, generation: generation, result))
+
+        case .schedule(let key, let delay):
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                self?.send(.timer(key))
+            }
+
+        case .lock(let reason):
+            lastLockAt = Date()
+            lastLockConfirmed = nil
+            Log.write("LOCKING: \(reason). Apps and sessions keep running.")
+            if !LockBackend.lockImmediate() {
+                Log.write("ERROR: the lock function could not be called.")
+            }
+
+        case .wakeDisplay:
+            wakeDisplayForUnlockPrompt()
+
+        case .lockConfirmed:
+            lastLockConfirmed = true
+            Log.write("Lock confirmed: the screen reports locked.")
+            if !defaults.bool(forKey: "firstLockConfirmed") {
+                defaults.set(true, forKey: "firstLockConfirmed")
+                Log.write("First walk-away lock on this Mac confirmed.")
+            }
+
+        case .lockFailed:
+            lastLockConfirmed = false
+            Log.write("ERROR: a lock was requested but the screen never reported locked in the following seconds.")
+            showLockFailedAlert()
+
+        case .log(let message):
+            Log.write(message)
+        }
+    }
+
+    // MARK: - Menu bar
+
+    private struct Presentation {
+        var symbol: String
+        var badge: String   // short words shown next to the icon when attention is needed
+        var headline: String
+        var detail: String
+    }
+
+    private func presentation(for state: DisplayState) -> Presentation {
+        switch state {
+        case .armed(let count):
+            return Presentation(
+                symbol: "lock.shield.fill", badge: "",
+                headline: "Armed. Pull your key to lock.",
+                detail: count == 1 ? "Your paired key is plugged in." : "\(count) paired keys are plugged in.")
+        case .locking:
+            return Presentation(
+                symbol: "lock.rotation", badge: "Locking",
+                headline: "Key removed. Locking…", detail: "Plug it back in right away to cancel.")
+        case .checking:
+            return Presentation(
+                symbol: "hourglass", badge: "Checking",
+                headline: "Checking your key…",
+                detail: "Not armed yet. This normally takes a few seconds.")
+        case .awaitingUnlock:
+            return Presentation(
+                symbol: "lock.open", badge: "Unarmed",
+                headline: "Not armed. Unlock to finish checking this key.",
+                detail: "Keys can only be checked while the screen is unlocked.")
+        case .keyUnreadable:
+            return Presentation(
+                symbol: "exclamationmark.triangle", badge: "Unarmed",
+                headline: "Not armed. This key could not be read.",
+                detail: "Unplug it and plug it back in, or choose Re-scan Keys.")
+        case .keyUnpaired:
+            return Presentation(
+                symbol: "exclamationmark.triangle", badge: "Unarmed",
+                headline: "Not armed. This key is not paired with your account.",
+                detail: "Pulling it will not lock this Mac. See Check Setup…")
+        case .noKey:
+            return Presentation(
+                symbol: "lock.open", badge: "",
+                headline: "Unarmed. No paired key plugged in.",
+                detail: "Plug in your paired key to arm. Touch ID and password always work.")
+        case .lockUnavailable:
+            return Presentation(
+                symbol: "xmark.octagon.fill", badge: "Lock off",
+                headline: "Disabled. This macOS version has no usable lock function.",
+                detail: "Pulling your key will NOT lock this Mac. Lock with Control-Command-Q.")
+        case .lockFailed:
+            return Presentation(
+                symbol: "xmark.octagon.fill", badge: "Check lock",
+                headline: "The last walk-away lock could not be confirmed.",
+                detail: "Choose Check Setup… to see what needs attention.")
+        }
+    }
+
+    private func setupMenuBar() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let menu = NSMenu()
+
+        func info(_ title: String) -> NSMenuItem {
+            let entry = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            entry.isEnabled = false
+            menu.addItem(entry)
+            return entry
+        }
+        func action(_ title: String, _ selector: Selector) {
+            let entry = NSMenuItem(title: title, action: selector, keyEquivalent: "")
+            entry.target = self
+            menu.addItem(entry)
+        }
+
+        stateMenuItem = info("Walk-Away Guard is starting…")
+        detailMenuItem = info("")
+        lastLockMenuItem = info("No walk-away lock yet since the guard started.")
+        menu.addItem(.separator())
+        action("Lock Screen Now", #selector(lockNowClicked))
+        action("Check Setup…", #selector(checkSetupClicked))
+        action("Re-scan Keys", #selector(rescanClicked))
+        action("Open Log", #selector(openLogClicked))
+        menu.addItem(.separator())
+        _ = info("Walk-Away Guard \(guardVersion)")
+
+        item.menu = menu
+        item.button?.imagePosition = .imageLeading
+        statusItem = item
+    }
+
+    private func lastLockLine() -> String {
+        guard let at = lastLockAt else { return "No walk-away lock yet since the guard started." }
+        let time = at.formatted(date: .omitted, time: .shortened)
+        switch lastLockConfirmed {
+        case true?: return "Last walk-away lock: \(time), confirmed."
+        case false?: return "Last walk-away lock: \(time), NOT confirmed."
+        case nil: return "Last walk-away lock: \(time), checking…"
+        }
+    }
+
+    /// Brings the menu bar and the state file in line with the core. Called after every event.
+    private func refresh() {
+        let state = core.display
+        let shown = presentation(for: state)
+
+        if let button = statusItem?.button {
+            if let image = NSImage(systemSymbolName: shown.symbol, accessibilityDescription: shown.headline) {
+                image.isTemplate = true
+                button.image = image
+                button.title = shown.badge.isEmpty ? "" : " \(shown.badge)"
+            } else {
+                button.image = nil
+                button.title = shown.badge.isEmpty ? "Guard" : shown.badge
+            }
+            button.toolTip = "Walk-Away Guard: \(shown.headline)"
+        }
+        stateMenuItem?.title = shown.headline
+        detailMenuItem?.title = shown.detail
+        lastLockMenuItem?.title = lastLockLine()
+
+        var record = AgentState(
+            version: guardVersion,
+            pid: getpid(),
+            user: NSUserName(),
+            state: state.code,
+            summary: shown.headline,
+            armedKeys: core.armedTokens.count,
+            presentKeys: presentTokens().count,
+            lockFunctionAvailable: core.lockAvailable,
+            startedAt: startedAt.ISO8601Format(),
+            updatedAt: lastWritten?.updatedAt ?? "",
+            lastLockAt: lastLockAt?.ISO8601Format(),
+            lastLockConfirmed: lastLockConfirmed)
+        if record != lastWritten {
+            record.updatedAt = Date().ISO8601Format()
+            StateFile.write(record)
+            lastWritten = record
+        }
+    }
+
+    // MARK: - Menu actions
+
+    @objc private func lockNowClicked() {
+        if !isScreenLocked() {
+            LockBackend.lockImmediate()
+        }
+    }
+
+    @objc private func rescanClicked() {
+        Log.write("Re-scan requested from the menu.")
+        send(.rescan)
+    }
+
+    @objc private func openLogClicked() {
+        NSWorkspace.shared.open(Log.fileURL)
+    }
+
+    @objc private func checkSetupClicked() {
+        showSetupCheck()
+    }
+
+    // MARK: - Talking to the person
+
+    /// Shows a dialog without blocking the event that asked for it. Returns the index of the
+    /// button pressed, or nil if another dialog of ours was already up.
+    private func ask(title: String, text: String, style: NSAlert.Style = .informational, buttons: [String]) -> Int? {
+        guard !alertShowing else { return nil }
+        alertShowing = true
+        defer { alertShowing = false }
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.alertStyle = style
+        for button in buttons {
+            alert.addButton(withTitle: button)
+        }
+        return alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+    }
+
+    private func showWelcomeOnFirstRun() {
+        guard showMenuBar, !defaults.bool(forKey: "welcomeShown") else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self, !isScreenLocked() else { return }
+            let armed = self.core.display.isArmed
+            let text = """
+            Look for the lock icon in the menu bar at the top of the screen.
+
+            Shield: armed. Pull your paired key and the screen locks. Everything you have open keeps running.
+            Open lock: not armed. No paired key is plugged in.
+            Words next to the icon: something needs your attention. Click the icon to see what.
+
+            \(armed ? "Your key is in and the guard is armed. Try it now: pull the key, plug it back in, then unlock with your PIN or Touch ID." : "Plug in your paired key and the icon changes to a shield.")
+
+            You can always unlock with Touch ID or your password, with or without the key.
+            """
+            let choice = self.ask(title: "Walk-Away Guard is running", text: text, buttons: ["OK", "Check Setup…"])
+            if choice != nil {
+                self.defaults.set(true, forKey: "welcomeShown")
+            }
+            if choice == 1 {
+                self.showSetupCheck()
+            }
+        }
+    }
+
+    private func showLockFailedAlert() {
+        let time = (lastLockAt ?? Date()).formatted(date: .omitted, time: .shortened)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let text = """
+            At \(time) your key was pulled, but in the seconds that followed this Mac did not report a locked screen.
+
+            If you were away from the Mac, treat it as having been unlocked while you were gone.
+
+            Until this is sorted out, lock with Control-Command-Q before you step away.
+            """
+            let choice = self.ask(title: "Walk-Away Guard could not confirm the lock", text: text, style: .critical, buttons: ["Check Setup…", "Dismiss"])
+            guard choice != nil else { return }
+            self.send(.acknowledgeLockFailure)
+            if choice == 0 {
+                self.showSetupCheck()
+            }
+        }
+    }
+
+    private func showSetupCheck() {
+        let ok = "✅", warn = "⚠️", bad = "❌"
+        let state = core.display
+        let paired = pairedTokenHashes().count
+        var lines: [String] = []
+
+        lines.append(core.lockAvailable
+            ? "\(ok) This macOS version can lock the screen on request."
+            : "\(bad) This macOS version has no usable lock function. The guard cannot lock this Mac.")
+
+        lines.append(paired > 0
+            ? "\(ok) A key is paired with your account (\(paired))."
+            : "\(bad) No key is paired with your account. Plug in a PIV key and accept the macOS pairing prompt, or run scripts/provision-key.sh.")
+
+        switch state {
+        case .armed:
+            lines.append("\(ok) Your paired key is plugged in and the guard is armed.")
+        case .noKey:
+            lines.append("\(warn) No paired key is plugged in, so the guard is not armed right now.")
+        default:
+            lines.append("\(warn) \(presentation(for: state).headline) \(presentation(for: state).detail)")
+        }
+
+        switch screenLockDelayDescription() {
+        case "immediate"?:
+            lines.append("\(ok) macOS asks for your password immediately after sleep or screen saver.")
+        case let other?:
+            lines.append("\(warn) macOS password delay after sleep or screen saver is \"\(other)\", not immediate. Pulling your key still locks, but closing the lid or the screen saver alone may not. Change it in System Settings > Lock Screen.")
+        case nil:
+            lines.append("\(warn) Could not read the macOS password-after-sleep setting. Check System Settings > Lock Screen.")
+        }
+
+        if isEnforceSmartCardEnabled() {
+            lines.append("\(warn) This Mac is set to require a smart card to log in. Password and Touch ID login are turned off by that policy, not by this guard.")
+        }
+
+        lines.append(lastLockLine())
+        if !defaults.bool(forKey: "firstLockConfirmed") {
+            lines.append("Not tested yet on this Mac: pull your key once to confirm the lock works here.")
+        }
+
+        let choice = ask(title: "Walk-Away Guard setup check", text: lines.joined(separator: "\n\n"), buttons: ["OK", "Open Log"])
+        if choice == 1 {
+            NSWorkspace.shared.open(Log.fileURL)
+        }
+    }
+}
+#endif

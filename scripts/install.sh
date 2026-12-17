@@ -3,9 +3,11 @@
 # Copyright 2026 Carey James Balboa / IT Help San Diego Inc.
 set -euo pipefail
 
-# Compiles SmartCardGuard.swift locally for the host Mac architecture and installs
-# a user-session LaunchAgent (LimitLoadToSessionType=Aqua, RunAtLoad + KeepAlive).
-# Never sets enforceSmartCard.
+# Builds the guard on this Mac and installs it as a per-user menu-bar agent.
+# Changes nothing about how you log in: it never sets enforceSmartCard, and it does not
+# touch pairing, FileVault, or your password.
+#
+# Usage: ./scripts/install.sh [--no-menubar]
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN_DIR="$HOME/.local/libexec"
@@ -15,40 +17,49 @@ LABEL="tech.it-help.smartcard-guard"
 PLIST_PATH="$PLIST_DIR/${LABEL}.plist"
 LOG_PATH="$HOME/Library/Logs/ithelp-smartcard-guard.log"
 
-EXTRA_ARGS=()
+MENUBAR_ARG=""
 if [[ "${1:-}" == "--no-menubar" ]]; then
-    EXTRA_ARGS+=("<string>--no-menubar</string>")
+    MENUBAR_ARG=$'        <string>--no-menubar</string>\n'
 fi
 
+step() { printf '\n[%s/5] %s\n' "$1" "$2"; }
+note() { printf '      %s\n' "$1"; }
+
+step 1 "Building the guard on this Mac (about a minute the first time)..."
+if ! command -v swift >/dev/null 2>&1; then
+    note "The Swift compiler is missing. Run this, wait for it to finish, then run install.sh again:"
+    note "  xcode-select --install"
+    exit 1
+fi
+BUILD_LOG="$(mktemp)"
+if ! (cd "$REPO_ROOT" && swift build -c release >"$BUILD_LOG" 2>&1); then
+    note "The build failed. Nothing was installed or changed. Last lines of the build output:"
+    tail -n 30 "$BUILD_LOG"
+    exit 1
+fi
+rm -f "$BUILD_LOG"
+BUILT="$(cd "$REPO_ROOT" && swift build -c release --show-bin-path)/ithelp-smartcard-guard"
 mkdir -p "$BIN_DIR" "$PLIST_DIR" "$HOME/Library/Logs"
 
-echo "[1/4] Compiling SmartCardGuard (Swift 6 strict concurrency + -O -warnings-as-errors)..."
-(cd "$REPO_ROOT" && swift build -c release >/dev/null)
-swiftc -O -warnings-as-errors "$REPO_ROOT/src/SmartCardGuard.swift" -o "$BIN_PATH"
+step 2 "Stopping any earlier copy and installing the new one..."
+launchctl unload "$PLIST_PATH" 2>/dev/null || true
+cp -f "$BUILT" "$BIN_PATH"
 chmod 755 "$BIN_PATH"
+codesign --force --sign "${CODESIGN_IDENTITY:--}" "$BIN_PATH" 2>/dev/null || note "Could not re-sign the binary; continuing with the build's own signature."
+note "Installed $("$BIN_PATH" --version) at $BIN_PATH"
 
-if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
-    codesign --force --sign "$CODESIGN_IDENTITY" "$BIN_PATH"
-else
-    codesign --force --sign - "$BIN_PATH"
-fi
-
-echo "[2/4] Checking macOS screen-lock configuration (enforceSmartCard left untouched)..."
-defaults write com.apple.screensaver tokenRemovalAction -int 1
+step 3 "Checking the macOS screen-lock setting (nothing is changed)..."
 SCREENLOCK_STATE="$(sysadminctl -screenLock status 2>&1 || true)"
-echo "      sysadminctl: ${SCREENLOCK_STATE}"
-if ! echo "$SCREENLOCK_STATE" | grep -qi "immediate"; then
-    echo "WARNING: Screen-lock password delay is NOT set to 'Immediate'."
-    echo "         Open System Settings -> Lock Screen -> 'Require password after screen saver begins or display is turned off' -> Immediately"
-    echo "         (or deploy profiles/ITHelp-ScreenSaver-ImmediateLock.mobileconfig via MDM)."
+if echo "$SCREENLOCK_STATE" | grep -qi "immediate"; then
+    note "OK: macOS asks for your password immediately after sleep or screen saver."
+else
+    note "HEADS-UP: macOS is not set to ask for your password immediately."
+    note "Pulling your key will still lock the screen. Closing the lid or the screen saver"
+    note "on their own may not. To fix: System Settings > Lock Screen >"
+    note "'Require password after screen saver begins or display is turned off' > Immediately."
 fi
 
-echo "[3/4] Writing LaunchAgent ${PLIST_PATH}..."
-EXTRA_XML=""
-if [[ ${#EXTRA_ARGS[@]} -gt 0 ]]; then
-    EXTRA_XML="        ${EXTRA_ARGS[0]}"$'\n'
-fi
-
+step 4 "Setting the guard to start whenever you log in..."
 cat > "$PLIST_PATH" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -59,7 +70,7 @@ cat > "$PLIST_PATH" <<EOF
     <key>ProgramArguments</key>
     <array>
         <string>${BIN_PATH}</string>
-${EXTRA_XML}    </array>
+${MENUBAR_ARG}    </array>
     <key>LimitLoadToSessionType</key>
     <string>Aqua</string>
     <key>RunAtLoad</key>
@@ -76,13 +87,40 @@ ${EXTRA_XML}    </array>
 </plist>
 EOF
 plutil -lint "$PLIST_PATH" >/dev/null
-
-echo "[4/4] Loading LaunchAgent ${LABEL}..."
-launchctl unload "$PLIST_PATH" 2>/dev/null || true
-sleep 0.3
 launchctl load -w "$PLIST_PATH"
-launchctl start "${LABEL}" || true
+note "macOS may show a 'Background Items Added' notice. That is this guard."
 
-sleep 1
-echo "Installed and running. Live health check:"
-"$BIN_PATH" --status || true
+step 5 "Asking the running guard how it is doing..."
+STATE="AGENT_NOT_RUNNING"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    STATE="$("$BIN_PATH" --status 2>/dev/null | awk -F': ' '/^state:/ {print $2}')" || true
+    [[ "$STATE" != "AGENT_NOT_RUNNING" && -n "$STATE" ]] && break
+    sleep 1
+done
+
+echo ""
+case "$STATE" in
+    ARMED)
+        echo "DONE. The guard is running and ARMED: your paired key is plugged in."
+        echo "Try it: pull the key (screen locks), plug it back in, unlock with PIN or Touch ID."
+        ;;
+    UNARMED_NO_KEY)
+        echo "DONE. The guard is running. It is not armed because no paired key is plugged in."
+        echo "Plug in your paired key and the menu-bar icon turns into a shield."
+        ;;
+    UNARMED_CHECKING_KEY)
+        echo "DONE. The guard is running and still checking your key. Watch the menu-bar icon:"
+        echo "it turns into a shield when armed. If it says 'Unarmed', click it to see why."
+        ;;
+    AGENT_NOT_RUNNING|"")
+        echo "PROBLEM: the guard was installed but is not running. Pulling your key will NOT lock."
+        echo "Look at the end of the log for the reason:  tail -n 20 '$LOG_PATH'"
+        exit 1
+        ;;
+    *)
+        echo "INSTALLED, but the guard is not armed (state: $STATE)."
+        "$BIN_PATH" --status 2>/dev/null | sed -n '2p'
+        echo "Click the menu-bar icon and choose 'Check Setup...' for what to do next."
+        ;;
+esac
+echo "You can always unlock with Touch ID or your password, with or without the key."
