@@ -52,7 +52,7 @@ launchctl unload "$PLIST_PATH" 2>/dev/null || true
 cp -f "$BUILT" "$BIN_PATH"
 chmod 755 "$BIN_PATH"
 codesign --force --sign "${CODESIGN_IDENTITY:--}" "$BIN_PATH" 2>/dev/null || note "Could not re-sign the binary; continuing with the build's own signature."
-note "Installed $("$BIN_PATH" --version) at $BIN_PATH"
+note "Installed $("$BIN_PATH" --version | head -1) at $BIN_PATH"
 
 step 3 "Checking the macOS screen-lock setting (nothing is changed)..."
 SCREENLOCK_STATE="$(sysadminctl -screenLock status 2>&1 || true)"

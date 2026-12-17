@@ -62,13 +62,23 @@ final class GuardController: NSObject {
         }
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.send(.willSleep) }
+            Task { @MainActor in
+                Log.write("This Mac is going to sleep.")
+                self?.send(.willSleep)
+            }
         }
         workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.send(.didWake) }
+            Task { @MainActor in
+                Log.write("This Mac woke from sleep.")
+                self?.send(.didWake)
+            }
         }
 
-        watcher.setInsertionHandler { [weak self] tokenID in
+        // CryptoTokenKit calls these handlers on its own thread, not the main one. They are
+        // marked @Sendable so Swift does not treat them as main-thread code; all they do is
+        // hand the event to the main thread. (Seen on a real Mac as the runtime warning
+        // "@MainActor function ... was not called on the main thread".)
+        watcher.setInsertionHandler { @Sendable [weak self] tokenID in
             Task { @MainActor in self?.tokenAppeared(tokenID) }
         }
         for tokenID in presentTokens() {
@@ -93,7 +103,7 @@ final class GuardController: NSObject {
     /// removal means, and it ignores duplicates.
     private func watchForRemoval(of tokenID: String) {
         guard watcher.tokenIDs.contains(tokenID) else { return }
-        watcher.addRemovalHandler({ [weak self] removed in
+        watcher.addRemovalHandler({ @Sendable [weak self] removed in
             Task { @MainActor in self?.send(.tokenRemoved(removed)) }
         }, forTokenID: tokenID)
     }
