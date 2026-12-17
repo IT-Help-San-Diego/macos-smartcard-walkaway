@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 title: "macos-smartcard-walkaway: Zero-Lockout PIV SmartCard Walk-Away Lock for macOS"
-message: "If you use this software or reference its macOS loginwindow analysis, please cite it as below."
+message: "If you use this software, please cite it as below."
 type: software
 authors:
   - family-names: Balboa
@@ -10,5 +10,5 @@ authors:
 repository-code: "https://github.com/IT-Help-San-Diego/macos-smartcard-walkaway"
 url: "https://www.it-help.tech"
 license: Apache-2.0
-version: 0.1.0
+version: 0.2.0
 date-released: "2026-12-17"

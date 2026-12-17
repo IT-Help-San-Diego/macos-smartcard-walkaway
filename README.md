@@ -2,9 +2,11 @@
 
 > *"Security is not secure when the user can't use."* — Carey James Balboa (2014)
 
-Zero-lockout **PIV SmartCard walk-away dark lock** for macOS (YubiKey 5 Series & NIST SP 800-73 PIV tokens).
+Fail-open **PIV SmartCard walk-away dark lock** + **6-digit PIN unlock** for macOS (YubiKey 5 Series & NIST SP 800-73 PIV tokens), with a menu-bar **Armed / Unarmed** state indicator.
 
-Pull your paired YubiKey out of USB when stepping away: **all displays lock and go dark in ~400ms while every application, server, SSH session, build, and local model keeps running untouched.** Plug the key back into dark displays on return: **monitors wake straight onto the PIN / Touch ID prompt** and automatically re-arm for the next walk-away. Lose or forget the YubiKey: **unlock normally with Touch ID or your macOS password — zero lockout cliff.**
+> **Status (`v0.2.0` — Dogfood / Developer Release):** Validated on Apple Silicon (`M4 Max`, `macOS 27.3`) with a paired YubiKey 5Ci (`fw 5.2.6`). Suitable for personal and developer workstations today; see [`docs/MDM-AND-CLIENT-ROADMAP.md`](docs/MDM-AND-CLIENT-ROADMAP.md) for the notarized `.pkg`, MDM profile, and `fw 5.8` validation checklist before rolling out to managed client fleets.
+
+Pull your paired YubiKey out of USB when stepping away: **displays lock and go dark while every application, server, SSH session, build, and local model keeps running.** Plug the key back into dark displays on return: **monitors wake onto the PIN / Touch ID prompt** and re-arm for the next walk-away. Lose or forget the YubiKey: **unlock normally with Touch ID or your macOS password (`enforceSmartCard = false`).**
 
 ---
 
@@ -12,38 +14,66 @@ Pull your paired YubiKey out of USB when stepping away: **all displays lock and 
 
 Military and federal workstations deploy DoD CAC / PIV tokens with `enforceSmartCard = true` because a **recovery institution** sits down the hall: if a soldier loses or damages a CAC at lunch, a commander and a DEERS/RAPIDS office reissue credentials and recover FileVault escrow keys.
 
-Importing `enforceSmartCard = true` onto an individual, founder, executive, or small-business Mac **without** a DEERS office creates catastrophic self-lockout:
+Importing `enforceSmartCard = true` onto an individual, founder, executive, or small-business Mac **without** a DEERS office creates severe self-lockout hazards:
 
-- Per Yubico's [*macOS Login: Advanced Topics*](https://support.yubico.com/hc/en-us/articles/19506639966236-YubiKey-for-macOS-login-Advanced-topics), enabling `enforceSmartCard = true` on **Apple Silicon** binds FileVault pre-boot decryption exclusively to the ** single last-used smart card** at shutdown — rendering even a second paired backup YubiKey incapable of unlocking the disk on startup.
-- On macOS 26.4+, cold-booting via PIV rather than password can also leave the user's Login Keychain locked across apps ([Yubico KB 360016649059](https://support.yubico.com/hc/en-us/articles/360016649059-YubiKey-for-macOS-login)).
+- **Apple Silicon FileVault single-card caveat (reported by Yubico):** Yubico's [*macOS Login: Advanced Topics*](https://support.yubico.com/hc/en-us/articles/19506639966236-YubiKey-for-macOS-login-Advanced-topics) states that requiring smart cards for login on Apple Silicon also requires smart cards to unlock FileVault, and that macOS uses **only the most recently used smart card** at shutdown — leaving backup cards unable to unlock the disk at startup without booting `recoveryOS` (`security filevault skip-sc-enforcement`). *(Apple's deployment guide documents `skip-sc-enforcement` but does not document the single-card behavior directly.)*
+- **macOS 26.4 Login Keychain regression:** Yubico's [*YubiKey for macOS login*](https://support.yubico.com/hc/en-us/articles/360016649059-YubiKey-for-macOS-login) notes a macOS 26.4 issue where non-password login methods (including smart cards) can fail to unlock the Login Keychain for some users (fix status across 26.5+ / 27.x unconfirmed).
 
-Civilians need **the physical walk-away dead-man switch and fast 6-digit PIN unlock** of a CAC *while preserving* **Touch ID and password fallback** (`enforceSmartCard = false`).
+Civilians benefit from **both** halves of a CAC workflow — **6-digit PIV PIN unlock** at the desk and **physical pull-to-lock** when walking away — while keeping **Touch ID and password fallback** (`enforceSmartCard = false`) active at all times.
 
----
-
-## 2. Why Stock macOS `tokenRemovalAction = 1` Silently Fails
-
-Apple documents `tokenRemovalAction = 1` in the `com.apple.security.smartcard` configuration profile payload (*"enables the screen saver when the user removes the smart card"*). In practice, users who boot or sign in with Touch ID or their password discover that unplugging their paired YubiKey does nothing (`Token removal action returning: 0` in `loginwindow` logs).
-
-Disassembly of `/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow` (`-[TokenRemoval readTokenRemovalActionPref:]`) shows two gates:
-
-1. `loginwindow` checks an internal `_registeredTokens` map populated by `-[TokenRemoval registerToken:forUser:]` — which only executes when the session was initiated from the **cold macOS Login Window using the SmartCard**. Unlocking `Ctrl+Cmd+Q` inside a password-started session leaves `_registeredTokens` empty (`cbz x20` early-return `0`).
-2. When `_registeredTokens` is populated, `loginwindow` reads `tokenRemovalAction` from the `com.apple.screensaver` preference domain in addition to `com.apple.security.smartcard`.
-
-`macos-smartcard-walkaway` bridges that gap cleanly inside the user session without requiring log-outs, reboots, or `enforceSmartCard`.
+### Boundary Conditions on "No Lockout"
+`macos-smartcard-walkaway` itself never enables `enforceSmartCard` and fails open if unloaded. Three external cases still apply:
+1. If an organization's MDM or STIG baseline separately pushes `enforceSmartCard = true`, macOS disables password login and applies the Apple Silicon FileVault behavior above.
+2. Under the macOS 26.4 Keychain regression, smart-card login may still prompt for the user's password to unlock the Login Keychain.
+3. Blocking both the 3-attempt PIV PIN and 3-attempt PIV PUK when using a PIN-protected management key requires resetting the YubiKey's PIV applet and re-pairing (macOS password and Touch ID login remain unaffected).
 
 ---
 
-## 3. Architecture & Safety Guarantees
+## 2. Observed Stock macOS `tokenRemovalAction` Behavior & Prior Art
 
-`src/SmartCardGuard.swift` compiles to a single ~50 KB native `arm64`/`x86_64` binary (~8.6 MB RSS, **0.0% idle CPU**) supervised by a user `LaunchAgent` (`tech.it-help.smartcard-guard`):
+Apple documents `tokenRemovalAction = 1` in `com.apple.security.smartcard` (*"enables the screen saver when the user removes the smart card"*) and provides a System Settings toggle (*Privacy & Security → Advanced → "Turn on screen saver when login token is removed"*).
 
-1. **Zero Lockout (`enforceSmartCard = false`):** Local OpenDirectory (`AuthenticationAuthority`) retains `;ShadowHash;` (password), `;SecureToken;` (FileVault + Touch ID), and `;tokenidentity;<SHA1>` (PIV YubiKey) side-by-side. Startup logs an explicit warning if `enforceSmartCard = true` is ever detected.
-2. **Zero Hardcoded Serials or Hashes:** Dynamically queries local OpenDirectory (`ODQuery`) for the logged-in user's `;tokenidentity;<SHA1>` hashes and intersects them in-process against inserted PIV certificates (`SecItemCopyMatching`). Unplugging an unpaired YubiKey (e.g., a FIDO-only backup key or a client key being provisioned) never false-locks the workstation.
-3. **400ms Hub/Dock Glitch Debounce:** Thunderbolt and USB hubs occasionally drop and re-enumerate ports in <200ms. On removal, the guard waits `400ms` and re-checks `TKTokenWatcher.tokenIDs` before locking.
-4. **Locked-Screen Re-Plug & Auto-Wake:** When a paired key is re-inserted into sleeping/locked displays, macOS Keychain returns `errSecInteractionNotAllowed` (`-25308`) until unlock. The guard caches verified session token IDs, wakes dark displays directly onto the PIN / Touch ID prompt via `IOKit` (`IOPMAssertionDeclareUserActivity`), and re-verifies on `com.apple.screenIsUnlocked`.
-5. **Coexists with Yubico Authenticator:** Because `TKTokenWatcher` observes hardware CCID slot presence via `usbsmartcardreaderd` (`ctkd`) while browsers use `FIDO HID`, walk-away lock fires reliably even if Yubico Authenticator is left open.
-6. **API Surface Disclosure:** Token observation (`CryptoTokenKit`), identity matching (`OpenDirectory`, `Security`), session state (`CoreGraphics`), and display wake (`IOKit.pwr_mgt`) use public Apple SDK frameworks. Display-dark immediate lock invokes `SACLockScreenImmediate` in `login.framework` (the routine behind `Ctrl+Cmd+Q`) via runtime `dlsym` — avoiding link-time fragility — with an automatic fallback to `/System/Library/CoreServices/ScreenSaverEngine.app`.
+In testing on `macOS 27.3` inside a password-started user session — with a paired PIV YubiKey (`sc_auth list` verified), `sysadminctl -screenLock status` confirmed `immediate`, `tokenRemovalAction = 1` set in both `com.apple.security.smartcard` and user `com.apple.screensaver`, and after two lock-screen PIV PIN unlocks — `loginwindow` logged:
+
+```text
+loginwindow: -[TokenRemoval readTokenRemovalActionPref:] | Token removal action returning: 0
+```
+
+across **5 of 5 physical removals**, leaving the screen unlocked. This matches long-standing field reports (Yubico forums, certgate) observing that stock macOS removal-lock only arms for the card that initiated the session at the Login Window. *(Note: a cold Login-Window PIV-PIN sign-in positive control and manual toggling of the System Settings GUI switch on 27.3 remain open verification items — try the built-in System Settings toggle first if your workflow always signs in from the cold Login Window with a smart card.)*
+
+### Relationship to Prior Art (`MacLatch` and Others)
+
+Lock-on-removal utilities for macOS have rich prior art — most notably [**MacLatch**](https://github.com/nel0x/MacLatch) (`MIT`, Swift 6 menu-bar app), alongside [`yubilock`](https://github.com/felix-kaestner/yubilock), [`yklock`](https://github.com/dbcm/yklock), [`ukey`](https://github.com/dkarter/ukey), and [`lockscreen`](https://github.com/felixhammerl/lockscreen).
+
+`macos-smartcard-walkaway` builds on the same fail-open philosophy while targeting **paired PIV / CAC users**:
+
+| Capability | Stock macOS (`tokenRemovalAction`) | [**MacLatch**](https://github.com/nel0x/MacLatch) | **macos-smartcard-walkaway (`v0.2.0`)** |
+|---|---|---|---|
+| **Key Type** | PIV SmartCard only | Any YubiKey (`FIDO HID` serial) | PIV SmartCard (YubiKey 5 Series / CAC) |
+| **6-Digit YubiKey PIN Unlock at Lock Screen** | Yes | **No** (lock-only; key is not a login factor) | **Yes** (native `sc_auth` PIV pairing) |
+| **Fires in Password / Touch ID Started Sessions** | Observed `returning: 0` on 27.3 (5/5 trials) | **Yes** | **Yes** |
+| **Identity Binding** | Paired PIV token | USB vendor/serial (`CTAPHID`) | Cryptographic `;tokenidentity;` public-key hash (`CryptoTokenKit` + `OpenDirectory`) |
+| **Auto-Wake Dark Displays on Re-Insert** | Varies | Optional caffeinate | **Yes** (`IOKit` user-activity wake to PIN / Touch ID prompt) |
+| **Menu-Bar Armed / Unarmed Indicator** | None | **Yes** | **Yes** (SF Symbols + `--status --json` CLI probe) |
+
+*(If you own a FIDO-only key such as a **YubiKey C Bio – FIDO Edition** or **Security Key C NFC** and do not want PIV PIN login, use [**MacLatch**](https://github.com/nel0x/MacLatch).)*
+
+---
+
+## 3. Architecture, Visible State & API Disclosure
+
+`src/SmartCardGuard.swift` compiles under Swift 6 strict concurrency (`Package.swift`) to a native menu-bar accessory (`LimitLoadToSessionType = Aqua`, no Dock icon):
+
+1. **Menu-Bar Armed / Unarmed Indicator & CLI `--status`:** Displays `lock.shield.fill` (**Armed**), `lock.open` (**Unarmed**), `exclamationmark.lock` (**Unarmed — Unpaired SmartCard Inserted**), or `lock.rotation` (**Locking…**), plus `ithelp-smartcard-guard --status [--json]` for scripts and MDM health checks. Pass `--no-menubar` to `scripts/install.sh` for headless menu-bar operation.
+2. **Cryptographic Pairing Match:** Queries local `OpenDirectory` (`ODQuery`) for the current user's `;tokenidentity;<SHA1>` public-key hashes and intersects them against inserted PIV certificates (`SecItemCopyMatching`). Unpaired YubiKeys are ignored and flagged as unpaired in the menu bar.
+3. **30-Second Stepped Login Retry + Post-Pair Auto-Arm:** Retries certificate reads over a ~30s stepped backoff (`0.25s → 15s`) when `ctkd` is still publishing certificates at login, and polls `OpenDirectory` for up to 2 minutes when a fresh token is inserted during `sc_auth` pairing so the very first walk-away arms automatically.
+4. **Sleep/Wake Disarm & 400ms Hub Debounce:** Disarms cleanly on `NSWorkspace.willSleepNotification`, re-validates physical presence on `didWakeNotification`, and waits `400ms` on removal before checking `TKTokenWatcher.tokenIDs` to filter transient USB/Thunderbolt hub resets. *(On a single test system — Apple M4 Max, macOS 27.3, YubiKey 5Ci fw 5.2.6 — idle CPU measured `0.0%` and yank-to-lock measured `~430–450ms` across 3 timed trials.)*
+5. **Fail-Closed Symbol Check & Complete API Surface Disclosure:**
+   - **Public Apple Frameworks:** `CryptoTokenKit` (`TKTokenWatcher`), `OpenDirectory` (`ODQuery`), `Security` (`SecItemCopyMatching`), `AppKit` (`NSStatusBar`, `NSWorkspace`), `CoreGraphics` (`CGSessionCopyCurrentDictionary`), and `IOKit.pwr_mgt` (`IOPMAssertionDeclareUserActivity`).
+   - **Three Undocumented macOS Interfaces:**
+     1. `SACLockScreenImmediate` in `/System/Library/PrivateFrameworks/login.framework` (resolved via `dlopen`/`dlsym`). If this symbol cannot be resolved at startup, the guard **refuses to arm** and displays `Disabled — Lock API Unavailable` rather than falling back to a screen saver that might lack an enforced password prompt.
+     2. `CGSSessionScreenIsLocked` dictionary key inside public `CGSessionCopyCurrentDictionary()`.
+     3. `com.apple.screenIsUnlocked` `DistributedNotificationCenter` event (used solely as a hint to re-scan `TKTokenWatcher.tokenIDs` after unlock).
 
 ---
 
@@ -53,38 +83,43 @@ macOS local SmartCard login requires the **PIV (NIST SP 800-73)** applet over US
 
 | Model | PIV / Walk-Away Compatible? | Notes & Recommendation |
 |---|---|---|
-| **YubiKey 5C NFC (`v5.8`)** | **Yes — Recommended** | IP68 crush-resistant fiberglass body, flat lanyard/keychain loop, contactless NFC for mobile, supports 6-digit PIV PINs, legacy U2F, modern curves (`Ed25519`/`X25519`), and CTAP 2.3. |
-| **YubiKey 5Ci / 5C / 5C Nano / 5 NFC** | **Yes** | Full PIV + FIDO2 multi-protocol support. (`5Ci` includes a legacy Lightning tail.) |
-| **YubiKey 5C NFC FIPS 140-3 (`v5.7.4`)** | **Yes (Regulated Only)** | Same crypto hardware with NIST CMVP validation, **at the cost of 5 hardware-enforced UX restrictions**: mandatory 8-character complex PINs, `alwaysUV` permanently forced on every website tap, legacy FIDO U2F disabled, `X25519`/`secp256k1` blocked, and ships uninitialized until CLI-configured. Use only when legally mandated by DoD/CMMC/federal contract. |
-| **YubiKey C Bio – FIDO Edition / Security Key Series** | **No** | FIDO2/U2F only — no PIV smart-card applet. *(Note: even on YubiKey Bio Multi-protocol Edition, macOS lacks Yubico's Windows-only biometric minidriver and still uses a PIN for PIV.)* |
+| **YubiKey 5C NFC (`fw 5.8`, $58 USD)** | **Yes — Recommended** | Multi-protocol PIV + FIDO2/U2F + NFC, supports 6-digit PIV PINs, `AES192` PIV management key, modern curves (`Ed25519`/`X25519`), and CTAP 2.3 ([Yubico 5.8 release notes](https://www.yubico.com/product/yubikey-5c-nfc/)). *(Firmware is non-upgradable; check `ykman info` on older retail stock.)* |
+| **YubiKey 5Ci / 5C / 5C Nano / 5 NFC** | **Yes** | Full PIV + FIDO2 multi-protocol support. (`5Ci` includes a Lightning connector.) |
+| **YubiKey 5C NFC FIPS 140-3 (`fw 5.7.4`, CMVP #5291)** | **Regulated Environments Only** | Same crypto hardware validated to FIPS 140-3, with hardware-enforced restrictions documented in Yubico's [*YubiKey 5 FIPS (140-3) Technical Manual*](https://docs.yubico.com/hardware/yubikey/yk-tech-manual/yk5-fips-140-3.html): 8-character minimum complex PINs/PUKs, `AES`-only management key (`TDES` blocked), `X25519`/`RSA1024` blocked in PIV (`secp256k1` blocked in OpenPGP), `alwaysUV` permanently forced on FIDO2, legacy `FIDO U2F` disabled, and ships with **FIPS Approved Mode OFF** until initialized. *(Note: `scripts/provision-key.sh` targets standard non-FIPS keys; 8-character FIPS PIN login on macOS is untested here.)* |
+| **YubiKey C Bio – FIDO Edition / Security Key Series** | **No (Use `MacLatch` for lock-only)** | FIDO2/U2F only — no PIV smart-card applet. *(Even on YubiKey Bio Multi-protocol Edition, PIV fingerprint use requires middleware unavailable for macOS login; treat PIV as PIN-only on macOS.)* |
 
 ---
 
-## 5. Quick Start (One Command)
+## 5. Quick Start
 
 ### Prerequisites
-- macOS 14+ (Apple Silicon or Intel) with Xcode Command Line Tools (`xcode-select --install`)
-- `ykman` (`brew install ykman`) for initial PIV certificate provisioning (not required after setup)
-- A PIV-capable YubiKey 5 Series plugged into USB
+- macOS 14+ with Swift 6 toolchain (`xcode-select --install`)
+- Immediate screen-lock password enabled (*System Settings → Lock Screen → Require password after screen saver begins or display is turned off → Immediately*, or [`profiles/ITHelp-ScreenSaver-ImmediateLock.mobileconfig`](profiles/ITHelp-ScreenSaver-ImmediateLock.mobileconfig) via MDM)
+- `ykman` (`brew install ykman`) if provisioning a fresh YubiKey's PIV certificates
 
-### Option A: Provision a Fresh YubiKey + Pair + Install Guard
+### Option A: Install Guard Only (Already-Paired PIV YubiKey / CAC)
 
 ```bash
-chmod +x scripts/*.sh
-./scripts/provision-key.sh
+./scripts/install.sh          # includes menu-bar Armed/Unarmed icon
+# or: ./scripts/install.sh --no-menubar
 ```
 
-`provision-key.sh` resets **only** the PIV applet (leaving FIDO2 passkeys, OATH, and OTP untouched), stores a random PIN-protected management key (`AES192` on firmware 5.4+, `TDES` on 5.2–5.3), saves an 8-digit backup PUK (`chmod 600`) in `~/Documents/`, generates 10-year RSA-2048 certificates in slots `9a` (Authentication) and `9d` (Key Management), prompts you to pick your 6–8 digit unlock PIN, opens the macOS SmartCard **Pair** dialog, and installs the `LaunchAgent`.
-
-### Option B: Install Guard Only (Already-Paired YubiKey / CAC)
+### Option B: Provision PIV Certificates on a Specific YubiKey + Pair + Install
 
 ```bash
-./scripts/install.sh
+./scripts/provision-key.sh --serial <YOUR_YUBIKEY_SERIAL>
 ```
 
-### Uninstall
+Safety gates in `provision-key.sh`:
+- Requires explicit `--serial <SERIAL>` (run without arguments to list connected keys).
+- Inspects `ykman piv info` and **refuses** if any PIV slot already holds a certificate unless `--wipe-existing-piv` is explicitly passed.
+- Requires typing the exact serial string interactively before resetting the PIV applet (FIDO2 passkeys, OATH, OpenPGP, and OTP are untouched).
+- Stores the random 8-digit backup PIV PUK inside the encrypted **macOS Login Keychain** (`service = tech.it-help.smartcard-walkaway.piv-puk`) — copy it into `1Password` immediately so recovery never depends on a single Mac.
+
+### Check Health / Uninstall
 
 ```bash
+~/.local/libexec/ithelp-smartcard-guard --status --json
 ./scripts/uninstall.sh
 ```
 

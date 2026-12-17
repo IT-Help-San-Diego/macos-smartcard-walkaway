@@ -6,35 +6,27 @@
     <array>
         <dict>
             <key>PayloadDisplayName</key>
-            <string>SmartCard Walk-Away Lock (Allow Password + Touch ID)</string>
+            <string>Screen Saver Immediate Password Prompt</string>
             <key>PayloadIdentifier</key>
-            <string>tech.it-help.smartcard.walkaway.payload</string>
+            <string>tech.it-help.screensaver.immediatelock.payload</string>
             <key>PayloadType</key>
-            <string>com.apple.security.smartcard</string>
+            <string>com.apple.screensaver</string>
             <key>PayloadUUID</key>
-            <string>549B7A12-3D08-4F81-9E27-A104C9B82E11</string>
+            <string>7B3A91C4-61D2-4A08-9F53-2D708E1B4C62</string>
             <key>PayloadVersion</key>
             <integer>1</integer>
-            <key>allowSmartCard</key>
+            <key>askForPassword</key>
             <true/>
-            <key>UserPairing</key>
-            <true/>
-            <key>checkCertificateTrust</key>
+            <key>askForPasswordDelay</key>
             <integer>0</integer>
-            <key>oneCardPerUser</key>
-            <false/>
-            <key>enforceSmartCard</key>
-            <false/>
-            <key>tokenRemovalAction</key>
-            <integer>1</integer>
         </dict>
     </array>
     <key>PayloadDescription</key>
-    <string>Enables PIV SmartCard unlock and removal-lock policy while preserving macOS password and Touch ID fallback (enforceSmartCard=false).</string>
+    <string>Enforces an immediate password/PIN/Touch ID prompt whenever the screen saver starts or displays sleep. Deploy via MDM (ManageEngine, Jamf, Kandji) rather than relying on user-level defaults write.</string>
     <key>PayloadDisplayName</key>
-    <string>IT Help San Diego — Zero-Lockout SmartCard Policy</string>
+    <string>IT Help San Diego — Immediate Screen Lock Policy</string>
     <key>PayloadIdentifier</key>
-    <string>tech.it-help.smartcard.walkaway</string>
+    <string>tech.it-help.screensaver.immediatelock</string>
     <key>PayloadOrganization</key>
     <string>IT Help San Diego Inc.</string>
     <key>PayloadRemovalDisallowed</key>
@@ -44,7 +36,7 @@
     <key>PayloadType</key>
     <string>Configuration</string>
     <key>PayloadUUID</key>
-    <string>C8E14B20-90F4-4A63-B712-8E432D109F55</string>
+    <string>E941C6D8-18F3-42B5-A807-56C91F302D84</string>
     <key>PayloadVersion</key>
     <integer>1</integer>
 </dict>

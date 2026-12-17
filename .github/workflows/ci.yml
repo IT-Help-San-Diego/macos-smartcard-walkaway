@@ -17,19 +17,27 @@ jobs:
       - name: Lint shell scripts
         run: bash -n scripts/*.sh
 
-      - name: Lint configuration profile
-        run: plutil -lint profiles/ITHelp-SmartCard-PullToLock.mobileconfig
+      - name: Lint MDM configuration profile
+        run: plutil -lint profiles/ITHelp-ScreenSaver-ImmediateLock.mobileconfig
 
-      - name: Compile SmartCardGuard (SwiftPM + swiftc -warnings-as-errors)
+      - name: Compile SmartCardGuard (SwiftPM Swift 6 + swiftc -warnings-as-errors)
         run: |
           swift build -c release
           mkdir -p build
           swiftc -O -warnings-as-errors src/SmartCardGuard.swift -o build/ithelp-smartcard-guard
-          file build/ithelp-smartcard-guard
+          ./build/ithelp-smartcard-guard --version
+          ./build/ithelp-smartcard-guard --status --json || true
+
+      - name: Verify provision-key.sh refuses missing --serial
+        run: |
+          if YKMAN=/usr/bin/true ./scripts/provision-key.sh >/dev/null 2>&1; then
+            echo "ERROR: provision-key.sh succeeded without --serial"
+            exit 1
+          fi
 
       - name: Verify zero hardcoded home paths
         run: |
-          if grep -rnE '/Users/[a-zA-Z0-9_-]+' src/ scripts/ profiles/ README.md; then
+          if grep -rnE '/Users/[a-zA-Z0-9_-]+' src/ scripts/ profiles/ docs/ README.md; then
             echo "ERROR: Hardcoded macOS user path found in repository files"
             exit 1
           fi
