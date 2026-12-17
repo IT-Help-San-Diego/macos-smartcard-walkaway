@@ -12,7 +12,7 @@ jobs:
   build-and-verify:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Lint shell scripts
         run: bash -n scripts/*.sh
