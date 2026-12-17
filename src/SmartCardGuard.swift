@@ -24,15 +24,10 @@ import Security
 ///    equivalent to Ctrl+Cmd+Q, with automatic `ScreenSaverEngine` fallback), and wakes
 ///    sleeping displays straight to the PIN / Touch ID prompt on re-insertion.
 
-final class Logger {
-    static let iso: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-
+enum Logger {
     static func log(_ msg: String) {
-        let line = "[\(iso.string(from: Date()))] \(msg)\n"
+        let ts = Date().ISO8601Format(.iso8601(timeZone: .gmt, includingFractionalSeconds: true))
+        let line = "[\(ts)] \(msg)\n"
         FileHandle.standardOutput.write(Data(line.utf8))
     }
 }

@@ -20,8 +20,9 @@ jobs:
       - name: Lint configuration profile
         run: plutil -lint profiles/ITHelp-SmartCard-PullToLock.mobileconfig
 
-      - name: Compile SmartCardGuard (-O -warnings-as-errors)
+      - name: Compile SmartCardGuard (SwiftPM + swiftc -warnings-as-errors)
         run: |
+          swift build -c release
           mkdir -p build
           swiftc -O -warnings-as-errors src/SmartCardGuard.swift -o build/ithelp-smartcard-guard
           file build/ithelp-smartcard-guard

@@ -1,4 +1,5 @@
 .DS_Store
+.build/
 build/
 *.o
 ithelp-smartcard-guard
