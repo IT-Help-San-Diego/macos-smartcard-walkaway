@@ -5,7 +5,7 @@ set -euo pipefail
 
 # Builds the guard on this Mac and installs it as a per-user menu-bar agent.
 # Changes nothing about how you log in: it never sets enforceSmartCard, and it does not
-# touch pairing, FileVault, or your password.
+# touch pairing, FileVault, or your Mac login password.
 #
 # Usage: ./scripts/install.sh [--no-menubar]
 
@@ -57,9 +57,9 @@ note "Installed $("$BIN_PATH" --version) at $BIN_PATH"
 step 3 "Checking the macOS screen-lock setting (nothing is changed)..."
 SCREENLOCK_STATE="$(sysadminctl -screenLock status 2>&1 || true)"
 if echo "$SCREENLOCK_STATE" | grep -qi "immediate"; then
-    note "OK: macOS asks for your password immediately after sleep or screen saver."
+    note "OK: macOS asks for your Mac login password (or YubiKey PIN, or Touch ID) immediately after sleep or screen saver."
 else
-    note "HEADS-UP: macOS is not set to ask for your password immediately."
+    note "HEADS-UP: macOS is not set to ask for your Mac login password immediately."
     note "Pulling your key will still lock the screen. Closing the lid or the screen saver"
     note "on their own may not. To fix: System Settings > Lock Screen >"
     note "'Require password after screen saver begins or display is turned off' > Immediately."
