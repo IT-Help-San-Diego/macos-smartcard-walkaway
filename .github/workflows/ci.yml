@@ -71,3 +71,17 @@ jobs:
             exit 1
           fi
           lean WalkAwayCore.lean
+
+      - name: Theorems depend only on Lean's standard axioms
+        working-directory: lean
+        run: |
+          cp WalkAwayCore.lean AxiomCheck.lean
+          for T in S1_no_lock_while_paired_present_unbounded S2_unpaired_never_locks_unbounded step_preserves_authorized_and_safe verified_preserves_pendingRemoval L1_awake_pull_locks L1_unreported_sleep_pull_locks; do
+            echo "#print axioms WalkAwayCore.$T" >> AxiomCheck.lean
+          done
+          lean AxiomCheck.lean | tee axioms.txt
+          test "$(grep -c 'depends on axioms\|does not depend on any axioms' axioms.txt)" -eq 6
+          if grep -o '\[.*\]' axioms.txt | tr -d '[] ' | tr ',' '\n' | grep -vxE 'propext|Quot\.sound|Classical\.choice'; then
+            echo "ERROR: a theorem depends on a non-standard axiom (listed above)"
+            exit 1
+          fi

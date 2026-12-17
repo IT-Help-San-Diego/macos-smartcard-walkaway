@@ -21,15 +21,28 @@ Result at the time of writing: depth 5 (the CI default), 296,858 states, no viol
 
 **The check was itself checked.** Six bugs were planted one at a time (both v0.2.0 regressions among them); the exhaustive test produced a counterexample for each. A check that cannot fail proves nothing.
 
-**Unbounded Lean 4 formalization** (`lean/WalkAwayCore.lean`, pinned to `leanprover/lean4:v4.33.0`, checked in CI with zero `sorry` and zero custom axioms): models the `GuardCore` transition relation over arbitrary-length traces `List (Event × Env)` and proves:
-- `S1_no_lock_while_paired_present_unbounded`: in every reachable state across any arbitrary-length sequence of events, `.lock` is never emitted while the paired key is physically present.
-- `S2_unpaired_never_locks_unbounded`: across any arbitrary-length trace where no token matches a paired certificate, `.lock` is never emitted.
-- `verified_preserves_pendingRemoval` / `retry_preserves_pendingRemoval` / `rescan_preserves_pendingRemoval`: stale verification retries and rescans can never cancel a pending unplug lock.
-- `L1_awake_pull_locks` & `L1_unreported_sleep_pull_locks`: pulling an armed key locks after debounce when awake, and locks after `wakeSettle` even when macOS never reported the removal during sleep.
+**Lean 4 model, safety proved for traces of any length** (`lean/WalkAwayCore.lean`, pinned to `leanprover/lean4:v4.33.0`, type-checked in CI; no `sorry`; `#print axioms` reports only Lean's standard `propext`, `Quot.sound` and `Classical.choice`). The file re-states the lock-emitting part of `GuardCore` as a Lean function over traces `List (Event × Env)` and proves:
+
+- `S1_no_lock_while_paired_present_unbounded`: in every state reachable by any sequence of events, when only one key can verify as paired, no step emits a lock while that key is present.
+- `S2_unpaired_never_locks_unbounded`: over any trace in which no verification returns `matched`, no lock is emitted.
+- `verified_preserves_pendingRemoval`: a verification result, stale or not, never clears a pending removal.
+
+It also contains two **single-scenario lemmas**, which are not liveness proofs:
+
+- `L1_awake_pull_locks`: armed key removed, then its debounce timer fires with the key absent and the screen unlocked: a lock is emitted.
+- `L1_unreported_sleep_pull_locks`: armed key, wake, then the wake-settle timer fires with the key absent and unlocked: a lock is emitted.
+
+Both fix the exact two events and allow nothing in between. Liveness under interleaved events (L1 and L2 above) rests on the bounded Swift check only.
+
+Limits of the Lean model as written:
+
+- It is a hand-written model, not extracted from the Swift. Its agreement with `GuardCore.swift` is by reading.
+- It leaves out: the re-verification that Swift starts on unlock, re-scan, wake and sleep; clearing an absent key on a retry timer; lock confirmation and its failure state; and time itself (timers are events that may arrive at any moment, which is sound for safety and is why liveness is not provable in it as it stands).
+- `retry_preserves_pendingRemoval` and `rescan_preserves_pendingRemoval` are true but say little: those two events do nothing in the model.
 
 ### What this does not establish
 
-- The Swift bounded exhaustive check exercises `GuardCore.swift` directly **up to the stated depth**; the Lean 4 proof proves the **Lean transition model** for **all trace lengths** (without code extraction, the correspondence between `lean/WalkAwayCore.lean` and `GuardCore.swift` is maintained by review and the bounded Swift suite).
+- The bounded Swift check runs the real `GuardCore.swift`, but only **up to the stated depth**. The Lean proofs cover **all trace lengths**, but only for the two safety properties and only for the Lean model. Neither is a proof that the shipped code satisfies L1 or L2 for all sequences.
 - It assumes macOS behaves as modelled: that `TKTokenWatcher` reports insertions, that removals while awake are reported, and that the lock call locks. None of that is checked here.
 - L1 excludes one case on purpose: a removal that macOS never reports **while awake**. No event-driven design can see that. The guard only catches unreported removals at wake.
 
