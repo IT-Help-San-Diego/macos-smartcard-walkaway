@@ -4,9 +4,55 @@
 
 Fail-open **PIV SmartCard walk-away dark lock** + **6-digit PIN unlock** for macOS (YubiKey 5 Series & NIST SP 800-73 PIV tokens), with a menu-bar **Armed / Unarmed** state indicator.
 
-> **Status (`v0.2.0` — Dogfood / Developer Release):** Validated on Apple Silicon (`M4 Max`, `macOS 27.3`) with a paired YubiKey 5Ci (`fw 5.2.6`). Suitable for personal and developer workstations today; see [`docs/MDM-AND-CLIENT-ROADMAP.md`](docs/MDM-AND-CLIENT-ROADMAP.md) for the notarized `.pkg`, MDM profile, and `fw 5.8` validation checklist before rolling out to managed client fleets.
+> **Status (`0.3.0-dev` — Dogfood / Developer Release):** Run on one Mac so far: Apple Silicon (`M4 Max`, `macOS 27.3`) with a YubiKey 5Ci (`fw 5.2.6`). Fine for your own workstation if you can read a Terminal; not yet ready to hand to a client. What has been proven, what has only been seen once, and what nobody has tried is spelled out in [`docs/VERIFICATION.md`](docs/VERIFICATION.md). What it does and does not protect against is in [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md). Fleet roll-out notes are in [`docs/MDM-AND-CLIENT-ROADMAP.md`](docs/MDM-AND-CLIENT-ROADMAP.md).
 
 Pull your paired YubiKey out of USB when stepping away: **displays lock and go dark while every application, server, SSH session, build, and local model keeps running.** Plug the key back into dark displays on return: **monitors wake onto the PIN / Touch ID prompt** and re-arm for the next walk-away. Lose or forget the YubiKey: **unlock normally with Touch ID or your macOS password (`enforceSmartCard = false`).**
+
+---
+
+## Who this is for
+
+- You work on a Mac and you get up from it a lot: coffee, the printer, the front door, the bathroom.
+- You own a YubiKey 5, or are willing to buy one.
+- You want the habit the military has with its ID cards: **take the card with you and the screen locks; put it back and type a short PIN.**
+- You do **not** have an IT department down the hall to rescue you if a smart card locks you out. So Touch ID and your password must keep working, always.
+
+That is most solo founders, executives, small offices, consultants, and developers with long jobs running that must not be interrupted by a logout.
+
+**It is not for you if:**
+
+- Your key is FIDO-only (Security Key series, YubiKey Bio FIDO Edition). Use [MacLatch](https://github.com/nel0x/MacLatch).
+- Your organization must *require* a smart card to log in. That is an MDM policy with a help desk behind it, and it is the opposite trade from this one.
+- You never want to open Terminal. Set-up is a guided script today, not an installer.
+
+## Why you might need it
+
+macOS has a built-in setting for this: *lock the screen when the login token is removed*. On the Mac this was built on, with a correctly paired key, it did nothing on **5 of 5** pulls when the session had been started with a password or Touch ID (details in section 2). If you always sign in with the smart card from a cold start, try Apple's setting first. If you sign in the way most people do, it may never fire, and nothing on screen tells you.
+
+The usual alternative is turning on "require smart card", which is how people lock themselves out of their own Mac.
+
+## What is different about it
+
+- **The key is both things.** It is what you unlock with (a 6 to 8 digit PIN at the lock screen) and what locks the Mac when you pull it. Lock-on-removal tools generally do only the second.
+- **It cannot lock you out.** It never turns on "require smart card". Lose the key and you unlock with Touch ID or your Mac login password as you do today.
+- **It tells you when it is not protecting you.** A shield in the menu bar means armed. Anything else comes with a word next to the icon, and **Check Setup…** says what is wrong in plain language.
+- **It only arms for *your* key.** The key is matched by its cryptographic identity against what macOS paired with your account, not by a USB serial number.
+- **It says which password it wants.** macOS says "Password" and "PIN" without saying whose. This project names all three secrets the same way everywhere and tells you which one each dialog is asking for.
+- **It touches one compartment of the key.** Passkeys, website logins, authenticator codes and OpenPGP on the same YubiKey are never read or changed.
+- **The part that decides when to lock is proven, not just tested.** It is a small state machine with a machine-checked Lean 4 model, and CI replays the real Swift code against that model. The limits of that claim are written down next to it.
+- **You build it from source.** No account, no installer download, nothing phoning home.
+
+## An example
+
+Dana runs a four-person accounting office. Client tax files are open on her Mac all day.
+
+- **Morning.** She sits down, plugs in her YubiKey, and the lock screen shows a `PIN` field. She types six digits. A shield appears in the menu bar.
+- **10:40.** The front-door buzzer goes. She pulls the key as she stands. The screens go dark and locked in under half a second. Her tax software, her downloads and a long export all keep running.
+- **10:44.** She plugs the key back in. The screens wake on the PIN prompt. Six digits, or a finger on Touch ID, and she is back where she was.
+- **Thursday.** She leaves the key at home. Nothing breaks: she unlocks with Touch ID or her Mac login password all day. The menu bar shows an open lock instead of a shield, so she knows pulling nothing will lock nothing, and she uses Control-Command-Q.
+- **Some day.** She mistypes the PIN three times and it blocks. Her Mac login password still works. The recovery code she saved in her password manager during set-up un-blocks the PIN.
+
+*(Dana is an illustration, not a customer. The timing is from three timed pulls on one Mac; see [`docs/VERIFICATION.md`](docs/VERIFICATION.md).)*
 
 ---
 
@@ -133,7 +179,9 @@ What the script does for you:
 - Shows the key and its PIV contents before changing anything, and asks you to type the serial before erasing.
 - Throws away anything already typed or pasted before each question, so stray text can never become an answer.
 - Explains the PIN before asking for it: the factory PIN is `123456`, it is separate from the website/passkey PIN, three wrong tries block it, and forgetting it never locks you out of the Mac.
-- Saves the 8-digit recovery code (PUK) in the **macOS Login Keychain** and reads it back *before* setting it on the key, then walks you through filing it where you keep passwords: 1Password, Apple Passwords, or Chrome/Google Password Manager.
+- Saves the 8-digit recovery code (PUK) in the **macOS Login Keychain** and reads it back *before* setting it on the key, then gets it filed where you keep passwords:
+  - **1Password** (with its `op` command-line tool signed in): creates the entry for you and reads it back to check it.
+  - **Apple Passwords** and **Chrome / Google Password Manager**: neither gives a script a way in, so it opens the app, puts the code on the clipboard, and tells you exactly what to type in each field. The clipboard copy is marked private and is cleared when you answer, or after three minutes.
 - Numbers its 8 steps, and if it stops part-way it says what state the key is in.
 - Ends by saying plainly whether the key is paired and the guard is armed.
 
@@ -171,6 +219,8 @@ swift test                                                # unit tests + bounded
 ./scripts/test-provision-flow.sh                          # provisioning decisions, against stand-in tools
 ./scripts/uninstall.sh
 ```
+
+Found a security problem? See [`SECURITY.md`](SECURITY.md).
 
 Logs are written to `~/Library/Logs/ithelp-smartcard-guard.log`.
 

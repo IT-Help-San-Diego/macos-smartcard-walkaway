@@ -20,6 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 YKMAN="${YKMAN:-$(command -v ykman || echo "$HOME/.local/bin/ykman")}"
 KEYCHAIN_SERVICE="tech.it-help.smartcard-walkaway.piv-puk"
 GUARD_BIN="$HOME/.local/libexec/ithelp-smartcard-guard"
+CLIPBOARD_NOTE=""
 
 usage() {
     cat <<EOF
@@ -246,10 +247,72 @@ install_and_pair() {
     fi
 }
 
+# Saves the recovery code in the login keychain WITHOUT putting it on a command line.
+# Anything on a command line can be read by other programs on this Mac for as long as the
+# command runs. `security -i` reads its commands from standard input instead.
+# If this macOS does not accept that, the ordinary way is used and the person is told.
+save_recovery_code_in_keychain() { # <code>
+    local back=""
+    printf 'add-generic-password -U -a %s -s %s -l YubiKey-%s-PIV-PUK -w %s\n' \
+        "$SERIAL" "$KEYCHAIN_SERVICE" "$SERIAL" "$1" | security -i >/dev/null 2>&1 || true
+    back="$(security find-generic-password -a "$SERIAL" -s "$KEYCHAIN_SERVICE" -w 2>/dev/null || true)"
+    [[ "$back" == "$1" ]] && return 0
+    echo "      (The quieter way of saving did not work on this macOS. Using the standard one."
+    echo "       For a moment the code is visible to other programs running on this Mac.)"
+    security add-generic-password -U -a "$SERIAL" -s "$KEYCHAIN_SERVICE" \
+        -l "YubiKey-${SERIAL}-PIV-PUK" -w "$1" >/dev/null || return 1
+}
+
+# Puts a secret on the clipboard. With the guard installed it is marked so that clipboard-history
+# apps skip it and it is not offered to your other Apple devices. Otherwise plain pbcopy.
+copy_secret() { # <secret>
+    if [[ -x "$GUARD_BIN" ]] && "$GUARD_BIN" --version 2>/dev/null | grep -q "copy-secret" \
+        && printf '%s' "$1" | "$GUARD_BIN" --copy-secret 2>/dev/null; then
+        CLIPBOARD_NOTE="It is marked private: clipboard-history apps and your other devices should not see it."
+    else
+        printf '%s' "$1" | pbcopy
+        CLIPBOARD_NOTE=""
+    fi
+    # Safety net if the person walks away with the question unanswered.
+    ( sleep "${WALKAWAY_CLIPBOARD_SECONDS:-180}"
+      [[ "$(pbpaste 2>/dev/null)" == "$1" ]] && printf '' | pbcopy ) </dev/null >/dev/null 2>&1 &
+    disown 2>/dev/null || true
+}
+
+# Creates the entry through 1Password's command-line tool and reads it back.
+# The code travels on standard input, never on a command line (1Password's own advice).
+# Returns 0 only when the code read back from 1Password matches.
+file_in_1password() { # <title> <code>
+    local template created id back
+    template="$(op item template get Password --format json 2>/dev/null)" || return 1
+    created="$( { printf '%s\n' "$2"; printf '%s' "$template"; } | ITEM_TITLE="$1" python3 -c '
+import json, os, sys
+code = sys.stdin.readline().rstrip("\n")
+item = json.load(sys.stdin)
+item["title"] = os.environ["ITEM_TITLE"]
+fields = item.setdefault("fields", [])
+target = next((f for f in fields if f.get("id") == "password"), None)
+if target is None:
+    target = {"id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password"}
+    fields.append(target)
+target["value"] = code
+for f in fields:
+    if f.get("id") == "notesPlain":
+        f["value"] = "Un-blocks the YubiKey smart-card PIN after three wrong tries. Not typed day to day."
+json.dump(item, sys.stdout)
+' | op item create --format json - 2>/dev/null)" || return 1
+    id="$(printf '%s' "$created" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' 2>/dev/null)" || return 2
+    [[ -n "$id" ]] || return 2
+    back="$(op item get "$id" --fields label=password --reveal 2>/dev/null \
+        || op item get "$id" --fields label=password 2>/dev/null || true)"
+    [[ "$back" == "$2" ]] || return 2
+    return 0
+}
+
 # Walks the person through putting the recovery code where they keep their passwords.
 # The login keychain already holds a copy; this is the copy that survives losing the Mac.
 file_recovery_code() {
-    local puk title choice answer saved=0
+    local puk title choice answer saved=0 op_result=0
     if ! puk="$(security find-generic-password -a "$SERIAL" -s "$KEYCHAIN_SERVICE" -w 2>/dev/null)"; then
         echo "No recovery code for YubiKey ${SERIAL} is stored in this Mac's login keychain."
         echo "This script only knows the code for keys it set up itself."
@@ -271,16 +334,23 @@ file_recovery_code() {
     ask choice "Where do you keep passwords? Type 1, 2, 3 or 4, then Return: "
 
     if [[ "$choice" == "1" ]] && command -v op >/dev/null 2>&1 && op whoami >/dev/null 2>&1; then
-        if op item create --category password --title "$title" "password=$puk" >/dev/null 2>&1; then
+        file_in_1password "$title" "$puk" || op_result=$?
+        if [[ "$op_result" -eq 0 ]]; then
             echo "Saved to 1Password as: $title"
+            echo "Read back from 1Password and checked: it matches. The recovery code is filed."
             return 0
+        elif [[ "$op_result" -eq 2 ]]; then
+            echo "1Password may have created an entry, but it could not be read back to check it."
+            echo "Open 1Password and look for: $title"
+            echo "If it is there and shows 8 digits, answer y below. If not, add it by hand now."
+        else
+            echo "Could not save through the 1Password command-line tool. Doing it by hand instead."
         fi
-        echo "Could not save through the 1Password command-line tool. Doing it by hand instead."
     fi
 
     case "$choice" in
         1|2|3)
-            printf '%s' "$puk" | pbcopy
+            copy_secret "$puk"
             case "$choice" in
                 1) open -a "1Password" 2>/dev/null || true
                    echo "1Password is opening. Create a new Password item." ;;
@@ -292,10 +362,14 @@ file_recovery_code() {
                    echo "GOOGLE account password. Then choose Add." ;;
             esac
             echo ""
-            echo "  Name the entry:  $title"
+            echo "  Title / name:    $title"
+            echo "  User name:       ${SERIAL}   (the key's serial number, so you can find it later)"
             echo "  Password field:  paste with Command-V. The recovery code is on your clipboard."
             echo "                   (This is the one place the recovery code is ever pasted.)"
-            echo "  Website / user:  if it insists, use 'yubikey' and ${SERIAL}"
+            echo "  Website:         leave it empty. This is not a website login."
+            echo "                   If the app insists on one, type: yubikey"
+            [[ -n "$CLIPBOARD_NOTE" ]] && echo "  $CLIPBOARD_NOTE"
+            echo "  The clipboard is cleared when you answer below, or after 3 minutes."
             echo ""
             echo "Come back to this window when the entry is saved."
             ask answer "Is the recovery code saved in your password manager? Type y or n, then Return: "
@@ -447,17 +521,15 @@ step 1 "resetting the PIV compartment" "Resetting the PIV compartment on YubiKey
 # key still has the factory code and nothing is lost.
 step 2 "saving the new recovery code" "Saving a new recovery code (PUK) in your login keychain..."
 NEW_PUK="$(python3 -c "import secrets; print(''.join(secrets.choice('0123456789') for _ in range(8)))")"
-security add-generic-password -U \
-    -a "$SERIAL" \
-    -s "$KEYCHAIN_SERVICE" \
-    -l "YubiKey ${SERIAL} PIV PUK" \
-    -w "$NEW_PUK" >/dev/null
+save_recovery_code_in_keychain "$NEW_PUK"
 SAVED_PUK="$(security find-generic-password -a "$SERIAL" -s "$KEYCHAIN_SERVICE" -w)"
 if [[ "$SAVED_PUK" != "$NEW_PUK" ]]; then
     echo "The recovery code did not read back correctly from the keychain."
     false
 fi
 STAGE="setting the new recovery code on the key"
+# KNOWN LIMIT: ykman takes the new code on its command line, so for the fraction of a second
+# this command runs, other programs on this Mac could read it. See docs/THREAT-MODEL.md.
 "$YKMAN" --device "$SERIAL" piv access change-puk -p 12345678 -n "$NEW_PUK"
 
 step 3 "protecting the management key" "Locking the key's management key behind the PIN (${MGM_ALGO})..."

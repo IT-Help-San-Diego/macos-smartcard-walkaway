@@ -16,7 +16,15 @@ FAILED=0
 mkdir -p "$WORK/bin" "$WORK/scripts" "$WORK/home/.local/libexec"
 cp "$REPO/scripts/provision-key.sh" "$WORK/scripts/"
 printf '#!/usr/bin/env bash\necho "[stub] install.sh ran" >> "$STUB/log"\n' > "$WORK/scripts/install.sh"
-printf '#!/usr/bin/env bash\necho "state: ARMED"\necho "Armed. Pull your key to lock."\n' > "$WORK/home/.local/libexec/ithelp-smartcard-guard"
+cat > "$WORK/home/.local/libexec/ithelp-smartcard-guard" <<'STUB'
+#!/usr/bin/env bash
+echo "guard $*" >> "$STUB/log"
+case "${1:-}" in
+    --version) echo "ithelp-smartcard-guard stub"; [[ "${STUB_OLD_GUARD:-0}" == "1" ]] || echo "features: copy-secret" ;;
+    --copy-secret) cat > "$STUB/clipboard"; cat "$STUB/clipboard" >> "$STUB/clipboard-history"; echo "" >> "$STUB/clipboard-history" ;;
+    *) echo "state: ARMED"; echo "Armed. Pull your key to lock." ;;
+esac
+STUB
 
 cat > "$WORK/bin/ykman" <<'STUB'
 #!/usr/bin/env bash
@@ -40,13 +48,33 @@ exit 0
 STUB
 cat > "$WORK/bin/security" <<'STUB'
 #!/usr/bin/env bash
-if [[ "$1" == "add-generic-password" ]]; then
+# Every argument is logged, as `ps` would show it. Standard input is not.
+echo "security $*" >> "$STUB/log"
+if [[ "$1" == "-i" ]]; then
+    [[ "${STUB_KEYCHAIN_FAILS:-0}" == "1" || "${STUB_NO_INTERACTIVE:-0}" == "1" ]] && exit 1
+    read -r -a words
+    [[ "${words[0]}" == "add-generic-password" ]] || exit 1
+    for ((i = 0; i < ${#words[@]}; i++)); do [[ "${words[i]}" == "-w" ]] && printf '%s' "${words[i+1]}" > "$STUB/keychain"; done
+elif [[ "$1" == "add-generic-password" ]]; then
     [[ "${STUB_KEYCHAIN_FAILS:-0}" == "1" ]] && exit 1
-    echo "security add-generic-password" >> "$STUB/log"
     while [[ $# -gt 0 ]]; do [[ "$1" == "-w" ]] && printf '%s' "$2" > "$STUB/keychain"; shift; done
 elif [[ "$1" == "find-generic-password" ]]; then
     cat "$STUB/keychain" 2>/dev/null || exit 44
 fi
+STUB
+cat > "$WORK/bin/op" <<'STUB'
+#!/usr/bin/env bash
+# Stand-in for 1Password's command-line tool. Arguments are logged; standard input is not.
+[[ "${STUB_OP:-0}" == "1" ]] || exit 1
+echo "op $*" >> "$STUB/log"
+case "$*" in
+    whoami) exit 0 ;;
+    "item template get Password"*) echo '{"title":"","category":"PASSWORD","fields":[{"id":"password","type":"CONCEALED","purpose":"PASSWORD","label":"password","value":""},{"id":"notesPlain","type":"STRING","purpose":"NOTES","label":"notesPlain","value":""}]}' ;;
+    "item create"*) for last in "$@"; do :; done; [[ "$last" == "-" ]] || exit 1
+        cat > "$STUB/op-item"; echo '{"id":"stubitemid"}' ;;
+    "item get stubitemid"*) [[ "${STUB_OP_READBACK:-good}" == "good" ]] || { echo "00000000"; exit 0; }
+        python3 -c 'import json,sys; print(next(f["value"] for f in json.load(open(sys.argv[1]))["fields"] if f["id"]=="password"))' "$STUB/op-item" ;;
+esac
 STUB
 cat > "$WORK/bin/sudo" <<'STUB'
 #!/usr/bin/env bash
@@ -56,7 +84,8 @@ echo "sudo $*" >> "$STUB/log"
 exit 0
 STUB
 for tool in osascript open sleep; do printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/bin/$tool"; done
-printf '#!/usr/bin/env bash\ncat > "$STUB/clipboard"\n' > "$WORK/bin/pbcopy"
+printf '#!/usr/bin/env bash\necho "pbcopy" >> "$STUB/log"\ncat > "$STUB/clipboard"\ncat "$STUB/clipboard" >> "$STUB/clipboard-history"\necho "" >> "$STUB/clipboard-history"\n' > "$WORK/bin/pbcopy"
+printf '#!/usr/bin/env bash\ncat "$STUB/clipboard" 2>/dev/null\n' > "$WORK/bin/pbpaste"
 chmod +x "$WORK/bin/"* "$WORK/scripts/"* "$WORK/home/.local/libexec/ithelp-smartcard-guard"
 
 # A real key pair, so the script's "what will macOS call this key" calculation is exercised.
@@ -141,7 +170,8 @@ run fresh "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 11111111
 check "succeeds" exits 0
 check "resets PIV only" logged "piv reset --force"
 check "never touches FIDO, OATH, OpenPGP or OTP" not_logged " fido \| oath \| openpgp \| otp "
-check "saves the recovery code before setting it on the key" before "security add-generic-password" "change-puk"
+check "saves the recovery code before setting it on the key" before "security -i" "change-puk"
+check "the recovery code never appears on the keychain tool's command line" bash -c "! grep '^security' '$LOG' | grep -q \"\$(cat '$STUB/keychain')\""
 check "the code set on the key is the code that was saved" grep -q -- "change-puk -p 12345678 -n $(cat "$STUB/keychain")" "$LOG"
 check "the saved code is 8 digits" grep -qE '^[0-9]{8}$' "$STUB/keychain"
 check "uses AES192 on firmware 5.7" logged "change-management-key --protect -a AES192"
@@ -169,10 +199,20 @@ check "says the key is at factory settings" says "factory settings"
 check "never sets a recovery code on the key" not_logged "change-puk"
 check "never changes the PIN" not_logged "change-pin"
 
-echo "9. Filing the recovery code by hand clears the clipboard afterwards"
+echo "9. Filing the recovery code by hand: private clipboard, cleared afterwards"
 run filed "$PIV_EMPTY" $'11111111\n\n\n\n2\ny\n' --serial 11111111
 check "succeeds" exits 0
 check "confirms it is filed" says "The recovery code is filed"
+check "the code was put on the clipboard" grep -qx -- "$(cat "$STUB/keychain")" "$STUB/clipboard-history"
+check "it went through the guard's private-clipboard option" logged "guard --copy-secret"
+check "tells the person it is marked private" says "marked private"
+check "tells the person to leave the website empty" says "leave it empty"
+check "gives the serial as the user name" says "User name:       11111111"
+check "leaves the clipboard empty" test ! -s "$STUB/clipboard"
+STUB_OLD_GUARD=1 run filed-oldguard "$PIV_EMPTY" $'11111111\n\n\n\n2\ny\n' --serial 11111111
+check "an older guard is never asked for an option it lacks" not_logged "guard --copy-secret"
+check "falls back to the ordinary clipboard" grep -qx -- "$(cat "$STUB/keychain")" "$STUB/clipboard-history"
+check "does not claim the clipboard is private" bash -c "! grep -q 'marked private' '$OUT'"
 check "leaves the clipboard empty" test ! -s "$STUB/clipboard"
 
 echo "10. Pairing that never happens is reported, not assumed"
@@ -205,6 +245,30 @@ check "leaves the clipboard empty" test ! -s "$STUB/clipboard"
 run fileonly-none "$PIV_BOTH" "" --serial 11111111 --file-recovery-code
 check "says so when this Mac holds no recovery code for the key" says "No recovery code for YubiKey"
 check "exits with an error" nonzero
+
+echo "14. 1Password through its command-line tool: code on standard input, then read back"
+STUB_OP=1 STUB_SEED_KEYCHAIN=12345670 run op "$PIV_BOTH" $'1\n' --serial 11111111 --file-recovery-code
+check "succeeds" exits 0
+check "creates the item from standard input" logged "op item create --format json -"
+check "the recovery code never appears on 1Password's command line" bash -c "! grep '^op' '$LOG' | grep -q 12345670"
+check "the item holds the code" grep -q '"value": "12345670"' "$STUB/op-item"
+check "the item has the title" grep -q 'YubiKey 11111111 PIV recovery code' "$STUB/op-item"
+check "reads the item back" logged "op item get stubitemid"
+check "says it was read back and matches" says "Read back from 1Password and checked"
+check "never uses the clipboard" not_logged "pbcopy"
+
+echo "15. 1Password read-back that does not match is not reported as filed"
+STUB_OP=1 STUB_OP_READBACK=bad STUB_SEED_KEYCHAIN=12345670 run opbad "$PIV_BOTH" $'1\nn\n' --serial 11111111 --file-recovery-code
+check "does not claim it was checked" bash -c "! grep -q 'Read back from 1Password and checked' '$OUT'"
+check "tells the person to look in 1Password" says "could not be read back"
+check "ends as not filed when the person says no" says "NOT FILED YET"
+
+echo "16. A macOS that refuses the quiet keychain save still gets the code saved, and says so"
+STUB_NO_INTERACTIVE=1 run noquiet "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 11111111
+check "succeeds" exits 0
+check "tells the person the code was briefly visible" says "visible to other programs"
+check "the saved code is 8 digits" grep -qE '^[0-9]{8}$' "$STUB/keychain"
+check "still saves before setting it on the key" before "security add-generic-password" "change-puk"
 
 echo ""
 if [[ "$FAILED" -eq 0 ]]; then echo "provision-key.sh: all flow checks passed."; else echo "provision-key.sh: FLOW CHECKS FAILED."; exit 1; fi

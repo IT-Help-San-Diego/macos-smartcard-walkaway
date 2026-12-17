@@ -12,7 +12,8 @@ jobs:
   build-and-verify:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v6
+      # Pinned to an exact commit (v6.1.0) so a moved tag cannot change what CI runs.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
 
       - name: Lint shell scripts
         run: bash -n scripts/*.sh
@@ -39,6 +40,30 @@ jobs:
             exit 1
           fi
 
+      - name: Unknown options are refused, never treated as "start the guard"
+        run: |
+          BIN="$(swift build -c release --show-bin-path)/ithelp-smartcard-guard"
+          set +e
+          "$BIN" --no-such-option
+          CODE=$?
+          set -e
+          if [ "$CODE" -ne 64 ]; then
+            echo "ERROR: expected exit code 64 for an unknown option, got $CODE"
+            exit 1
+          fi
+
+      - name: Private clipboard option puts the text on the real clipboard
+        run: |
+          BIN="$(swift build -c release --show-bin-path)/ithelp-smartcard-guard"
+          "$BIN" --version | grep -q "copy-secret"
+          printf 'ci-dummy-value-1234' | "$BIN" --copy-secret
+          GOT="$(pbpaste)"
+          printf '' | pbcopy
+          if [ "$GOT" != "ci-dummy-value-1234" ]; then
+            echo "ERROR: clipboard held '$GOT' after --copy-secret"
+            exit 1
+          fi
+
       - name: Provisioning decisions, against stand-in tools
         run: ./scripts/test-provision-flow.sh
 
@@ -59,7 +84,8 @@ jobs:
   lean-proof:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      # Pinned to an exact commit (v6.1.0) so a moved tag cannot change what CI runs.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
 
       - name: Install elan and the pinned Lean 4 toolchain
         run: |
