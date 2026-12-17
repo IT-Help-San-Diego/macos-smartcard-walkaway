@@ -94,7 +94,8 @@ step 5 "Asking the running guard how it is doing..."
 STATE="AGENT_NOT_RUNNING"
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     STATE="$("$BIN_PATH" --status 2>/dev/null | awk -F': ' '/^state:/ {print $2}')" || true
-    [[ "$STATE" != "AGENT_NOT_RUNNING" && -n "$STATE" ]] && break
+    # Give a plugged-in key a few seconds to finish its check before reporting.
+    [[ -n "$STATE" && "$STATE" != "AGENT_NOT_RUNNING" && "$STATE" != "UNARMED_CHECKING_KEY" ]] && break
     sleep 1
 done
 
