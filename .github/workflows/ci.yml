@@ -75,6 +75,7 @@ jobs:
             echo "ERROR: custom axiom declared in WalkAwayCore.lean"
             exit 1
           fi
+          lean --version   # first call downloads the pinned toolchain; keep that chatter out of the check
           lean WalkAwayCore.lean 2>&1 | tee check.log
           if [ -s check.log ]; then
             echo "ERROR: Lean reported errors or warnings (shown above)"
