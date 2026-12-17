@@ -24,10 +24,13 @@ GUARD_BIN="$HOME/.local/libexec/ithelp-smartcard-guard"
 usage() {
     cat <<EOF
 Usage: $(basename "$0") --serial <SERIAL> [--use-existing-piv | --wipe-existing-piv]
+       $(basename "$0") --serial <SERIAL> --file-recovery-code
 
   --use-existing-piv    Keep the PIV certificates and PIN already on the key. Nothing is erased.
   --wipe-existing-piv   Erase the PIV compartment only and set it up fresh.
                         (Passkeys, authenticator codes and other compartments are untouched.)
+  --file-recovery-code  Only walk through filing this key's recovery code in your password
+                        manager. Does not touch the key.
 
 Connected YubiKeys:
 EOF
@@ -41,6 +44,7 @@ EOF
 SERIAL=""
 ALLOW_WIPE=0
 USE_EXISTING=0
+FILE_ONLY=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --serial)
@@ -50,6 +54,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         --wipe-existing-piv) ALLOW_WIPE=1; shift ;;
         --use-existing-piv) USE_EXISTING=1; shift ;;
+        --file-recovery-code) FILE_ONLY=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1"; usage; exit 1 ;;
     esac
@@ -77,35 +82,138 @@ USER_FULL="$(id -F 2>/dev/null || echo "$USER_NAME")"
 # Shared pieces
 # ---------------------------------------------------------------------------------------------
 
+# Three secrets come up in this script. They are always called by these names:
+#   MAC LOGIN PASSWORD  what you type to log in to this Mac. Not your Apple Account password.
+#   YUBIKEY PIN         the 6 to 8 digits set on this key's smart-card side.
+#   RECOVERY CODE       the 8-digit PUK that un-blocks the YubiKey PIN. Never typed day to day.
+
+# Throws away anything already typed or pasted before a question is asked, so stray text
+# (the tail of a pasted command, say) can never become the answer.
+drain_input() {
+    [[ -t 0 ]] || return 0
+    python3 -c 'import os, select
+while select.select([0], [], [], 0)[0]:
+    if not os.read(0, 4096):
+        break' 2>/dev/null || true
+}
+
+ask() { # ask <variable> <prompt>
+    drain_input
+    local _reply=""
+    read -r -p "$2" _reply || _reply=""
+    printf -v "$1" '%s' "$_reply"
+}
+
 explain_pin() {
     cat <<'EOF'
-      About this PIN:
+      About the YUBIKEY PIN you are about to choose:
       - Every YubiKey leaves the factory with the smart-card PIN 123456. Anyone who picks up
         the key knows that, so it is replaced now.
       - It is a different PIN from the one you may use for websites and passkeys. Changing one
         does not change the other.
+      - It is not your Mac login password and not your Apple Account password.
       - Use 6 to 8 digits you will remember and that are not your birthday or 123456.
-      - Three wrong tries block the PIN. A recovery code (the PUK) un-blocks it.
-      - Forgetting the PIN never locks you out of this Mac. Touch ID and your password always
-        work. You only lose the PIN shortcut until the key is set up again.
+      - Three wrong tries block the PIN. The recovery code un-blocks it.
+      - Forgetting the PIN never locks you out of this Mac. Touch ID and your Mac login
+        password always work. You only lose the PIN shortcut until the key is set up again.
 EOF
 }
 
-# Installs the guard, runs the macOS pairing dialog, and reports plainly whether it worked.
+# macOS asks for two different secrets across four dialogs, and labels them loosely.
+# The dialog titles below are as seen on macOS 27.3.
+explain_pairing_dialogs() {
+    local pin_words="$1"
+    cat <<EOF
+      macOS now shows up to four dialogs, one after another. They ask for two different
+      things. Here is each one, in order, and exactly what goes in it:
+
+      1. "Do you want to connect the inserted SmartCard with the current user?"
+           Click Pair. Nothing to type.
+
+      2. "SmartCard Pairing is trying to pair the current user with the SmartCard identity."
+           Use Touch ID, or click "Use Password..." and type your MAC LOGIN PASSWORD
+           (what you type to log in to this Mac).
+
+      3. "SmartCard Pairing is trying to sign data. Enter PIN to continue."
+           Type your YUBIKEY PIN: ${pin_words}.
+
+      4. "SmartCard Pairing wants to use the "login" keychain. Please enter the keychain password."
+           Type your MAC LOGIN PASSWORD again. "Keychain password" is macOS's name for it.
+
+      Not asked for anywhere here: your Apple Account (Apple ID) password, the PIN you use
+      for websites and passkeys, or the recovery code. If a dialog seems to want one of
+      those, stop and read its title again.
+      (The wording may differ a little on other macOS versions.)
+EOF
+}
+
+# Prints the identity hash macOS will show for a public key file written by ykman.
+# macOS identifies a card key by the SHA-1 of its RSA public key. Empty output if unknown.
+identity_hash_of() {
+    openssl rsa -pubin -in "$1" -RSAPublicKey_out -outform DER 2>/dev/null \
+        | openssl dgst -sha1 2>/dev/null | awk '{print toupper($NF)}'
+}
+
+macos_sees_identity() { sc_auth identities 2>/dev/null | grep -qi -- "$1"; }
+
+# After new certificates are written, macOS must re-read the key. If it keeps its old view,
+# pairing fails with "RSA signature verification failed, no match" (OSStatus -67808), because
+# macOS checks the key's new signature against the old certificate it remembers.
+make_macos_reread_key() {
+    local expected="$1" discard
+    echo "      macOS has to read the key again now that it holds new certificates."
+    ask discard "      UNPLUG the YubiKey. When it is out, press Return: "
+    ask discard "      PLUG it back in. When its light is on, press Return: "
+    sleep 4
+
+    if [[ -z "$expected" ]]; then
+        echo "      (Could not work out the new identity to check for; continuing.)"
+        return 0
+    fi
+    if macos_sees_identity "$expected"; then
+        echo "      OK: macOS sees the new certificate."
+        return 0
+    fi
+
+    echo ""
+    echo "      macOS is still showing what was on this key before. Its smart-card service"
+    echo "      has to be restarted, which needs administrator rights."
+    echo "      Terminal will now show:   Password:"
+    echo "      That is your MAC LOGIN PASSWORD. Nothing appears on screen as you type it."
+    echo "      It is not the YubiKey PIN."
+    ask discard "      UNPLUG the YubiKey first. When it is out, press Return: "
+    sudo killall ctkd 2>/dev/null || true
+    sleep 2
+    ask discard "      PLUG it back in. When its light is on, press Return: "
+    sleep 4
+    if macos_sees_identity "$expected"; then
+        echo "      OK: macOS sees the new certificate."
+        return 0
+    fi
+    echo ""
+    echo "STOPPED before pairing: macOS still does not see this key's new certificate, so"
+    echo "pairing would fail with 'RSA signature verification failed'. The key itself is set up"
+    echo "correctly and your PIN is set. Restart the Mac, plug the key in, and run:"
+    echo "  $(basename "$0") --serial ${SERIAL} --use-existing-piv"
+    return 1
+}
+
+# Installs the guard, runs the macOS pairing dialogs, and reports plainly whether it worked.
 install_and_pair() {
-    local step_install="$1" step_pair="$2" total="$3"
+    local step_install="$1" step_pair="$2" total="$3" pin_words="$4"
 
     printf '\n[%s/%s] Installing the walk-away guard...\n' "$step_install" "$total"
-    "$SCRIPT_DIR/install.sh" || echo "The guard did not install cleanly (see above). Pairing continues; re-run scripts/install.sh afterwards."
+    WALKAWAY_NESTED=1 "$SCRIPT_DIR/install.sh" || echo "The guard did not install cleanly (see above). Pairing continues; re-run scripts/install.sh afterwards."
 
     printf '\n[%s/%s] Pairing the key with your Mac account.\n' "$step_pair" "$total"
     local paired_before now paired=0
     paired_before="$(sc_auth list -u "$USER_NAME" 2>/dev/null | grep -c "Hash:" || true)"
-    echo "      A macOS dialog asks to pair the smart card. Click 'Pair', then enter your Mac"
-    echo "      password and the key's PIN."
+    explain_pairing_dialogs "$pin_words"
+    local discard
+    ask discard "      Press Return to open the first dialog: "
     sc_auth pairing_ui -f || echo "      If no dialog appeared (Focus mode hides it), unplug the key and plug it back in."
 
-    echo "      Waiting up to 3 minutes for you to finish pairing..."
+    echo "      Waiting up to 3 minutes for you to finish the dialogs..."
     for _ in $(seq 1 90); do
         now="$(sc_auth list -u "$USER_NAME" 2>/dev/null | grep -c "Hash:" || true)"
         if [[ "$now" -gt "$paired_before" ]]; then
@@ -121,36 +229,46 @@ install_and_pair() {
         sleep 4
         "$GUARD_BIN" --status 2>/dev/null | sed -n '1,2p' || true
         echo ""
-        echo "Try it now: pull the key (screen locks), plug it back in, unlock with your PIN."
+        echo "Try it now: pull the key and the screen locks. Plug it back in. The lock screen"
+        echo "then asks for 'PIN': that is your YUBIKEY PIN. With the key out it asks for"
+        echo "'Password': that is your MAC LOGIN PASSWORD. Touch ID works either way."
     elif [[ "$paired_before" -gt 0 ]]; then
         echo "No NEW pairing was recorded. If this key was already paired with your account, that"
         echo "is expected and you are done: check the menu-bar icon for a shield."
         "$GUARD_BIN" --status 2>/dev/null | sed -n '1,2p' || true
     else
         echo "NOT PAIRED YET. The key is ready, but macOS has not paired it with your account,"
-        echo "so pulling it will not lock this Mac. Unplug the key, plug it back in, and click"
-        echo "'Pair' in the macOS notification. The menu-bar icon turns into a shield once armed."
+        echo "so pulling it will not lock this Mac."
+        echo "If macOS said 'SmartCard pairing failed ... RSA signature verification failed', it"
+        echo "is still reading an old copy of this key. Restart the Mac, then run:"
+        echo "  $(basename "$0") --serial ${SERIAL} --use-existing-piv"
+        echo "Otherwise unplug the key, plug it back in, and click 'Pair' when macOS offers."
     fi
 }
 
 # Walks the person through putting the recovery code where they keep their passwords.
 # The login keychain already holds a copy; this is the copy that survives losing the Mac.
 file_recovery_code() {
-    local puk title choice saved=0
-    puk="$(security find-generic-password -a "$SERIAL" -s "$KEYCHAIN_SERVICE" -w)"
+    local puk title choice answer saved=0
+    if ! puk="$(security find-generic-password -a "$SERIAL" -s "$KEYCHAIN_SERVICE" -w 2>/dev/null)"; then
+        echo "No recovery code for YubiKey ${SERIAL} is stored in this Mac's login keychain."
+        echo "This script only knows the code for keys it set up itself."
+        return 1
+    fi
     title="YubiKey ${SERIAL} PIV recovery code (PUK)"
 
     echo ""
     echo "ONE THING LEFT, and it matters."
-    echo "The recovery code (PUK) is the only way to un-block the key's PIN after three wrong"
-    echo "tries. A copy is in this Mac's login keychain. It also needs to live wherever you keep"
-    echo "your passwords, so it survives the loss of this Mac."
+    echo "The RECOVERY CODE (also called the PUK) is the only way to un-block the YubiKey PIN"
+    echo "after three wrong tries. You never type it day to day. A copy is in this Mac's login"
+    echo "keychain. It also needs to live wherever you keep your passwords, so it survives the"
+    echo "loss of this Mac."
     echo ""
     echo "  1) 1Password"
     echo "  2) Apple Passwords (iCloud Keychain)"
     echo "  3) Chrome / Google Password Manager"
     echo "  4) Somewhere else, or later"
-    read -r -p "Where do you keep passwords? [1-4]: " choice || choice=4
+    ask choice "Where do you keep passwords? Type 1, 2, 3 or 4, then Return: "
 
     if [[ "$choice" == "1" ]] && command -v op >/dev/null 2>&1 && op whoami >/dev/null 2>&1; then
         if op item create --category password --title "$title" "password=$puk" >/dev/null 2>&1; then
@@ -167,27 +285,38 @@ file_recovery_code() {
                 1) open -a "1Password" 2>/dev/null || true
                    echo "1Password is opening. Create a new Password item." ;;
                 2) open -a "Passwords" 2>/dev/null || true
-                   echo "Passwords is opening. Click + to add a new entry." ;;
+                   echo "The Passwords app is opening. It may ask for Touch ID or your MAC LOGIN"
+                   echo "PASSWORD to unlock. Then click + to add a new entry." ;;
                 3) open "https://passwords.google.com/" 2>/dev/null || true
-                   echo "Google Password Manager is opening in your browser. Choose Add." ;;
+                   echo "Google Password Manager is opening in your browser. It may ask for your"
+                   echo "GOOGLE account password. Then choose Add." ;;
             esac
-            echo "  Name it:      $title"
-            echo "  Password:     paste with Command-V (the code is on your clipboard)"
-            echo "  Website/user: if asked, use 'yubikey' and the serial ${SERIAL}"
-            read -r -p "Press Return here once it is saved. The clipboard is then cleared. " _ || true
+            echo ""
+            echo "  Name the entry:  $title"
+            echo "  Password field:  paste with Command-V. The recovery code is on your clipboard."
+            echo "                   (This is the one place the recovery code is ever pasted.)"
+            echo "  Website / user:  if it insists, use 'yubikey' and ${SERIAL}"
+            echo ""
+            echo "Come back to this window when the entry is saved."
+            ask answer "Is the recovery code saved in your password manager? Type y or n, then Return: "
             printf '' | pbcopy
-            read -r -p "Type SAVED to confirm the code is in your password manager: " choice || choice=""
-            [[ "$choice" == "SAVED" || "$choice" == "saved" ]] && saved=1
+            echo "(Clipboard cleared.)"
+            [[ "$answer" == "y" || "$answer" == "Y" || "$answer" == "yes" ]] && saved=1
             ;;
     esac
 
     if [[ "$saved" -eq 1 ]]; then
         echo "Good. The recovery code is filed."
     else
-        echo "NOT FILED YET. Until it is, the only copy is on this Mac. To see it again:"
-        echo "  security find-generic-password -a '${SERIAL}' -s '${KEYCHAIN_SERVICE}' -w"
+        echo "NOT FILED YET. Until it is, the only copy is on this Mac. To do this step again:"
+        echo "  $(basename "$0") --serial ${SERIAL} --file-recovery-code"
     fi
 }
+
+if [[ "$FILE_ONLY" -eq 1 ]]; then
+    file_recovery_code
+    exit $?
+fi
 
 # ---------------------------------------------------------------------------------------------
 # Look at the key before touching anything
@@ -234,12 +363,12 @@ if [[ "$USE_EXISTING" -eq 1 ]]; then
         explain_pin
         "$YKMAN" --device "$SERIAL" piv access change-pin
     else
-        read -r -p "Is this key's smart-card PIN still the factory 123456? [y/N]: " ANSWER || ANSWER="n"
+        ask ANSWER "Is this key's YUBIKEY PIN (the smart-card one) still the factory 123456? Type y or n, then Return: "
         if [[ "$ANSWER" == "y" || "$ANSWER" == "Y" ]]; then
             explain_pin
             "$YKMAN" --device "$SERIAL" piv access change-pin
         else
-            echo "Good. You will need that PIN in the pairing dialog."
+            echo "Good. You will need that YUBIKEY PIN in the third pairing dialog."
             echo "(It is the smart-card PIN, not the one you use for websites and passkeys.)"
         fi
     fi
@@ -247,7 +376,7 @@ if [[ "$USE_EXISTING" -eq 1 ]]; then
     echo "This script did not set this key's recovery code (PUK) and does not know it. Make sure"
     echo "you have it, or know who issued the key, before you need it."
 
-    install_and_pair 1 2 2
+    install_and_pair 1 2 2 "the smart-card PIN already set on this key"
     exit 0
 fi
 
@@ -272,7 +401,7 @@ fi
 
 echo "This will ERASE the smart-card (PIV) compartment of YubiKey ${SERIAL} and set it up fresh."
 echo "Website passkeys and their PIN, authenticator codes, OpenPGP and OTP are NOT touched."
-read -r -p "Type the serial '${SERIAL}' to go ahead: " CONFIRMED_SERIAL
+ask CONFIRMED_SERIAL "Type the serial '${SERIAL}' to go ahead: "
 if [[ "$CONFIRMED_SERIAL" != "$SERIAL" ]]; then
     echo "That does not match ('${CONFIRMED_SERIAL}'). Nothing was changed."
     exit 1
@@ -306,7 +435,7 @@ on_error() {
     echo "  $(basename "$0") --serial ${SERIAL} --wipe-existing-piv"
 }
 trap on_error ERR
-step() { STAGE="$2"; printf '\n[%s/7] %s\n' "$1" "$3"; }
+step() { STAGE="$2"; printf '\n[%s/8] %s\n' "$1" "$3"; }
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -341,10 +470,17 @@ step 4 "generating login certificates" "Creating the login and keychain certific
 "$YKMAN" --device "$SERIAL" piv certificates generate -P 123456 -s "CN=${USER_FULL} macOS Keychain" -d 3650 9d "$TMP_DIR/9d.pub"
 "$YKMAN" --device "$SERIAL" piv objects generate -P 123456 ccc
 
-step 5 "choosing the PIN" "Choose the PIN you will type to unlock this Mac."
+EXPECTED_ID="$(identity_hash_of "$TMP_DIR/9a.pub" || true)"
+
+step 5 "choosing the PIN" "Choose your YUBIKEY PIN: what you will type to unlock this Mac when the key is in."
 explain_pin
+echo "      ykman asks for it twice. Nothing appears on screen as you type."
+drain_input
 "$YKMAN" --device "$SERIAL" piv access change-pin -P 123456
 trap - ERR   # the key itself is now fully set up
 
-install_and_pair 6 7 7
-file_recovery_code
+printf '\n[6/8] Making macOS read the key again.\n'
+make_macos_reread_key "$EXPECTED_ID" || exit 1
+
+install_and_pair 7 8 8 "the 6 to 8 digits you chose a moment ago"
+file_recovery_code || true

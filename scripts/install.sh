@@ -22,7 +22,13 @@ if [[ "${1:-}" == "--no-menubar" ]]; then
     MENUBAR_ARG=$'        <string>--no-menubar</string>\n'
 fi
 
-step() { printf '\n[%s/5] %s\n' "$1" "$2"; }
+# Run as a step of provision-key.sh, the sub-steps are shown as bullets so they cannot be
+# mistaken for that script's own numbered steps.
+if [[ "${WALKAWAY_NESTED:-0}" == "1" ]]; then
+    step() { printf '      - %s\n' "$2"; }
+else
+    step() { printf '\n[%s/5] %s\n' "$1" "$2"; }
+fi
 note() { printf '      %s\n' "$1"; }
 
 step 1 "Building the guard on this Mac (about a minute the first time)..."
@@ -103,15 +109,17 @@ echo ""
 case "$STATE" in
     ARMED)
         echo "DONE. The guard is running and ARMED: your paired key is plugged in."
-        echo "Try it: pull the key (screen locks), plug it back in, unlock with PIN or Touch ID."
+        echo "Try it: pull the key (screen locks), plug it back in, then unlock with your"
+        echo "YubiKey PIN (the lock screen's 'PIN' field) or Touch ID."
         ;;
     UNARMED_NO_KEY)
         echo "DONE. The guard is running. It is not armed because no paired key is plugged in."
         echo "Plug in your paired key and the menu-bar icon turns into a shield."
         ;;
-    UNARMED_CHECKING_KEY)
-        echo "DONE. The guard is running and still checking your key. Watch the menu-bar icon:"
-        echo "it turns into a shield when armed. If it says 'Unarmed', click it to see why."
+    UNARMED_CHECKING_KEY|UNARMED_KEY_NOT_PAIRED)
+        echo "DONE. The guard is running. It is not armed yet because this key is not paired"
+        echo "with your Mac account (or is still being checked). The menu-bar icon turns into a"
+        echo "shield once it is armed."
         ;;
     AGENT_NOT_RUNNING|"")
         echo "PROBLEM: the guard was installed but is not running. Pulling your key will NOT lock."
@@ -124,4 +132,4 @@ case "$STATE" in
         echo "Click the menu-bar icon and choose 'Check Setup...' for what to do next."
         ;;
 esac
-echo "You can always unlock with Touch ID or your password, with or without the key."
+echo "You can always unlock with Touch ID or your Mac login password, with or without the key."

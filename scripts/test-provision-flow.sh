@@ -10,7 +10,7 @@ set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+trap '[[ -n "${KEEP_WORK:-}" ]] && echo "kept $WORK" || rm -rf "$WORK"' EXIT
 FAILED=0
 
 mkdir -p "$WORK/bin" "$WORK/scripts" "$WORK/home/.local/libexec"
@@ -22,6 +22,7 @@ cat > "$WORK/bin/ykman" <<'STUB'
 #!/usr/bin/env bash
 echo "ykman $*" >> "$STUB/log"
 case "$*" in
+    *"keys generate"*) for last in "$@"; do :; done; cp "$STUB_PUBKEY" "$last" ;;
     *"piv info"*) cat "$STUB/piv-info" ;;
     *" info"*) echo "Device type: YubiKey 5C NFC"; echo "Firmware version: ${STUB_FW:-5.7.1}" ;;
     list*) echo "YubiKey 5C NFC (5.7.1) [OTP+FIDO+CCID] Serial: 11111111" ;;
@@ -31,6 +32,7 @@ STUB
 cat > "$WORK/bin/sc_auth" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
+    identities) echo "SmartCard: com.apple.pivtoken:STUB"; echo "Unpaired identities:"; cat "$STUB/identities" 2>/dev/null ;;
     list) cat "$STUB/pairings" 2>/dev/null ;;
     pairing_ui) echo "sc_auth pairing_ui" >> "$STUB/log"; [[ "${STUB_PAIR_OK:-1}" == "1" ]] && echo "Hash: NEWPAIRING" >> "$STUB/pairings" ;;
 esac
@@ -46,9 +48,24 @@ elif [[ "$1" == "find-generic-password" ]]; then
     cat "$STUB/keychain" 2>/dev/null || exit 44
 fi
 STUB
+cat > "$WORK/bin/sudo" <<'STUB'
+#!/usr/bin/env bash
+echo "sudo $*" >> "$STUB/log"
+# Restarting the smart-card service is what makes macOS show the key's current certificates.
+[[ "${STUB_FLUSH_WORKS:-1}" == "1" ]] && cp "$STUB_FRESH_IDENTITIES" "$STUB/identities"
+exit 0
+STUB
 for tool in osascript open sleep; do printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/bin/$tool"; done
 printf '#!/usr/bin/env bash\ncat > "$STUB/clipboard"\n' > "$WORK/bin/pbcopy"
 chmod +x "$WORK/bin/"* "$WORK/scripts/"* "$WORK/home/.local/libexec/ithelp-smartcard-guard"
+
+# A real key pair, so the script's "what will macOS call this key" calculation is exercised.
+export STUB_PUBKEY="$WORK/key.pub"
+openssl genrsa 2048 2>/dev/null | openssl rsa -pubout 2>/dev/null > "$STUB_PUBKEY"
+NEW_ID="$(openssl rsa -pubin -in "$STUB_PUBKEY" -RSAPublicKey_out -outform DER 2>/dev/null | openssl dgst -sha1 | awk '{print toupper($NF)}')"
+export STUB_FRESH_IDENTITIES="$WORK/identities-fresh"
+printf '%s\tCertificate For PIV Authentication (Someone macOS Login)\n' "$NEW_ID" > "$STUB_FRESH_IDENTITIES"
+STALE_IDENTITIES=$'49EC746AF8181F22BD9CEB7BBEA646E94E098A80\tCertificate For PIV Authentication (old)'
 
 PIV_EMPTY=$'PIV version: 5.7.1\nPIN tries remaining: 3/3\nCHUID: No data available'
 PIV_BOTH=$'PIV version: 5.7.1\nPIN tries remaining: 3/3\nSlot 9A (AUTHENTICATION):\n  Subject DN: CN=Someone\nSlot 9D (KEY_MANAGEMENT):\n  Subject DN: CN=Someone'
@@ -60,6 +77,8 @@ run() {
     local name="$1" piv="$2" input="$3"; shift 3
     export STUB="$WORK/run-$name"
     mkdir -p "$STUB"; : > "$STUB/log"; : > "$STUB/pairings"
+    if [[ "${STUB_STALE:-0}" == "1" ]]; then printf '%s\n' "$STALE_IDENTITIES" > "$STUB/identities"; else cp "$STUB_FRESH_IDENTITIES" "$STUB/identities"; fi
+    [[ -n "${STUB_SEED_KEYCHAIN:-}" ]] && printf '%s' "$STUB_SEED_KEYCHAIN" > "$STUB/keychain"
     printf '%s\n' "$piv" > "$STUB/piv-info"
     OUT="$STUB/out"
     printf '%s' "$input" | env HOME="$WORK/home" PATH="$WORK/bin:$PATH" YKMAN="$WORK/bin/ykman" \
@@ -92,7 +111,7 @@ check "exits with an error" nonzero
 check "never resets PIV" not_logged "piv reset"
 
 echo "3. Keeping what is on the key erases nothing"
-run keep "$PIV_BOTH" $'n\n' --serial 11111111 --use-existing-piv
+run keep "$PIV_BOTH" $'n\n\n' --serial 11111111 --use-existing-piv
 check "succeeds" exits 0
 check "never resets PIV" not_logged "piv reset"
 check "never changes the recovery code" not_logged "change-puk"
@@ -101,9 +120,12 @@ check "does not change the PIN when told it is not the factory one" not_logged "
 check "installs the guard and pairs" logged "sc_auth pairing_ui"
 check "reports paired" says "Paired."
 check "warns that it does not know the recovery code" says "does not know it"
+check "names the Mac login password for the dialogs that want it" says "MAC LOGIN PASSWORD"
+check "says which PIN the PIN dialog wants" says "the smart-card PIN already set on this key"
+check "says the Apple Account password is never asked for" says "Apple Account"
 
 echo "4. Keeping a key that is still on the factory PIN makes the person change it"
-run keepdefault "$PIV_DEFAULT_PIN" "" --serial 11111111 --use-existing-piv
+run keepdefault "$PIV_DEFAULT_PIN" $'\n' --serial 11111111 --use-existing-piv
 check "succeeds" exits 0
 check "changes the PIN" logged "piv access change-pin"
 check "explains the factory PIN" says "123456"
@@ -115,7 +137,7 @@ check "exits with an error" nonzero
 check "never touches the key" not_logged "piv access"
 
 echo "6. Fresh set-up: full run"
-run fresh "$PIV_EMPTY" $'11111111\n4\n' --serial 11111111
+run fresh "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 11111111
 check "succeeds" exits 0
 check "resets PIV only" logged "piv reset --force"
 check "never touches FIDO, OATH, OpenPGP or OTP" not_logged " fido \| oath \| openpgp \| otp "
@@ -125,11 +147,18 @@ check "the saved code is 8 digits" grep -qE '^[0-9]{8}$' "$STUB/keychain"
 check "uses AES192 on firmware 5.7" logged "change-management-key --protect -a AES192"
 check "explains the PIN before asking for it" says "Three wrong tries block the PIN"
 check "asks the person to choose a PIN" logged "piv access change-pin -P 123456"
+check "has the person unplug and replug before pairing" before "change-pin" "sc_auth pairing_ui"
+check "confirms macOS sees the new certificate" says "OK: macOS sees the new certificate"
+check "does not ask for administrator rights when macOS is up to date" not_logged "sudo"
+check "walks through all four macOS dialogs" says "wants to use the \"login\" keychain"
+check "tells the person which PIN dialog 3 wants" says "the 6 to 8 digits you chose a moment ago"
+check "explains the lock screen's PIN and Password fields" says "then asks for 'PIN': that is your YUBIKEY PIN"
 check "reports paired" says "Paired."
 check "says the recovery code is not filed when the person defers" says "NOT FILED YET"
+check "says how to file it later" says "--file-recovery-code"
 
 echo "7. Older firmware uses the older management-key type"
-STUB_FW=5.2.6 run oldfw "$PIV_EMPTY" $'11111111\n4\n' --serial 11111111
+STUB_FW=5.2.6 run oldfw "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 11111111
 check "uses TDES on firmware 5.2.6" logged "change-management-key --protect -a TDES"
 
 echo "8. If the recovery code cannot be saved, it is never set on the key"
@@ -141,15 +170,41 @@ check "never sets a recovery code on the key" not_logged "change-puk"
 check "never changes the PIN" not_logged "change-pin"
 
 echo "9. Filing the recovery code by hand clears the clipboard afterwards"
-run filed "$PIV_EMPTY" $'11111111\n2\n\nSAVED\n' --serial 11111111
+run filed "$PIV_EMPTY" $'11111111\n\n\n\n2\ny\n' --serial 11111111
 check "succeeds" exits 0
 check "confirms it is filed" says "The recovery code is filed"
 check "leaves the clipboard empty" test ! -s "$STUB/clipboard"
 
 echo "10. Pairing that never happens is reported, not assumed"
-STUB_PAIR_OK=0 run nopair "$PIV_EMPTY" $'11111111\n4\n' --serial 11111111
+STUB_PAIR_OK=0 run nopair "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 11111111
 check "says it is not paired" says "NOT PAIRED YET"
 check "does not claim it is paired" bash -c "! grep -q '^Paired\.' '$OUT'"
+
+echo "11. macOS still showing the key's old certificates (the failure seen on a real Mac)"
+STUB_STALE=1 run stale "$PIV_BOTH" $'11111111\n\n\n\n\n\n4\n' --serial 11111111 --wipe-existing-piv
+check "succeeds" exits 0
+check "restarts the smart-card service" logged "sudo killall ctkd"
+check "says the Terminal password prompt wants the Mac login password" says "That is your MAC LOGIN PASSWORD"
+check "says it is not the YubiKey PIN" says "It is not the YubiKey PIN"
+check "only opens pairing after the restart" before "sudo killall ctkd" "sc_auth pairing_ui"
+check "reports paired" says "Paired."
+
+echo "12. If macOS never catches up, pairing is not attempted"
+STUB_STALE=1 STUB_FLUSH_WORKS=0 run stuck "$PIV_BOTH" $'11111111\n\n\n\n\n' --serial 11111111 --wipe-existing-piv
+check "exits with an error" nonzero
+check "says it stopped before pairing" says "STOPPED before pairing"
+check "says the key itself is fine" says "The key itself is set up"
+check "never opens the pairing dialog" not_logged "sc_auth pairing_ui"
+
+echo "13. Filing the recovery code later, without touching the key"
+STUB_SEED_KEYCHAIN=12345670 run fileonly "$PIV_BOTH" $'3\ny\n' --serial 11111111 --file-recovery-code
+check "succeeds" exits 0
+check "never talks to the key" not_logged "ykman"
+check "confirms it is filed" says "The recovery code is filed"
+check "leaves the clipboard empty" test ! -s "$STUB/clipboard"
+run fileonly-none "$PIV_BOTH" "" --serial 11111111 --file-recovery-code
+check "says so when this Mac holds no recovery code for the key" says "No recovery code for YubiKey"
+check "exits with an error" nonzero
 
 echo ""
 if [[ "$FAILED" -eq 0 ]]; then echo "provision-key.sh: all flow checks passed."; else echo "provision-key.sh: FLOW CHECKS FAILED."; exit 1; fi
