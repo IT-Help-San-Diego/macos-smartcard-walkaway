@@ -21,9 +21,15 @@ Result at the time of writing: depth 5 (the CI default), 296,858 states, no viol
 
 **The check was itself checked.** Six bugs were planted one at a time (both v0.2.0 regressions among them); the exhaustive test produced a counterexample for each. A check that cannot fail proves nothing.
 
+**Unbounded Lean 4 formalization** (`lean/WalkAwayCore.lean`, pinned to `leanprover/lean4:v4.33.0`, checked in CI with zero `sorry` and zero custom axioms): models the `GuardCore` transition relation over arbitrary-length traces `List (Event × Env)` and proves:
+- `S1_no_lock_while_paired_present_unbounded`: in every reachable state across any arbitrary-length sequence of events, `.lock` is never emitted while the paired key is physically present.
+- `S2_unpaired_never_locks_unbounded`: across any arbitrary-length trace where no token matches a paired certificate, `.lock` is never emitted.
+- `verified_preserves_pendingRemoval` / `retry_preserves_pendingRemoval` / `rescan_preserves_pendingRemoval`: stale verification retries and rescans can never cancel a pending unplug lock.
+- `L1_awake_pull_locks` & `L1_unreported_sleep_pull_locks`: pulling an armed key locks after debounce when awake, and locks after `wakeSettle` even when macOS never reported the removal during sleep.
+
 ### What this does not establish
 
-- It is exhaustive **up to the stated depth**, for **this model**. It is not a proof for all sequences. A Lean model of the same machine could give that; it would prove the model, and tests would still have to tie the model to the Swift code.
+- The Swift bounded exhaustive check exercises `GuardCore.swift` directly **up to the stated depth**; the Lean 4 proof proves the **Lean transition model** for **all trace lengths** (without code extraction, the correspondence between `lean/WalkAwayCore.lean` and `GuardCore.swift` is maintained by review and the bounded Swift suite).
 - It assumes macOS behaves as modelled: that `TKTokenWatcher` reports insertions, that removals while awake are reported, and that the lock call locks. None of that is checked here.
 - L1 excludes one case on purpose: a removal that macOS never reports **while awake**. No event-driven design can see that. The guard only catches unreported removals at wake.
 

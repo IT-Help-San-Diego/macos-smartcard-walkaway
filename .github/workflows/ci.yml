@@ -48,7 +48,26 @@ jobs:
 
       - name: Verify zero hardcoded home paths
         run: |
-          if grep -rnE '/Users/[a-zA-Z0-9_-]+' Sources/ Tests/ scripts/ profiles/ docs/ README.md; then
+          if grep -rnE '/Users/[a-zA-Z0-9_-]+' Sources/ Tests/ lean/ scripts/ profiles/ docs/ README.md; then
             echo "ERROR: Hardcoded macOS user path found in repository files"
             exit 1
           fi
+
+  lean-proof:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install elan and pinned Lean 4 toolchain
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Verify zero sorry or custom axioms and type-check WalkAwayCore.lean
+        working-directory: lean
+        run: |
+          if grep -nE '\bsorry\b|^\s*axiom\s+' WalkAwayCore.lean; then
+            echo "ERROR: sorry or custom axiom found in WalkAwayCore.lean"
+            exit 1
+          fi
+          lean WalkAwayCore.lean
