@@ -131,10 +131,36 @@ Without one of the two flags, a key that already holds PIV certificates is left 
 
 What the script does for you:
 - Shows the key and its PIV contents before changing anything, and asks you to type the serial before erasing.
+- Throws away anything already typed or pasted before each question, so stray text can never become an answer.
 - Explains the PIN before asking for it: the factory PIN is `123456`, it is separate from the website/passkey PIN, three wrong tries block it, and forgetting it never locks you out of the Mac.
 - Saves the 8-digit recovery code (PUK) in the **macOS Login Keychain** and reads it back *before* setting it on the key, then walks you through filing it where you keep passwords: 1Password, Apple Passwords, or Chrome/Google Password Manager.
-- Numbers its 7 steps, and if it stops part-way it says what state the key is in.
+- Numbers its 8 steps, and if it stops part-way it says what state the key is in.
 - Ends by saying plainly whether the key is paired and the guard is armed.
+
+### Which password is it asking for?
+
+macOS and `ykman` both say "Password" and "PIN" without saying which one. During set-up and afterwards there are exactly three secrets, and this project always calls them by the same names:
+
+| Name used here | What it is | Where you type it |
+|---|---|---|
+| **Mac login password** | What you type to log in to this Mac | The Touch ID / "Use Password…" dialog; the "login keychain" dialog; Terminal's bare `Password:` prompt; the lock screen when the key is out |
+| **YubiKey PIN** | The 6 to 8 digits on the key's smart-card side, chosen during set-up | The "Enter PIN" dialog during pairing; the lock screen's `PIN` field when the key is in |
+| **Recovery code (PUK)** | 8 digits that un-block the YubiKey PIN after three wrong tries | Nowhere day to day. Saved once in your password manager |
+
+Never asked for by any of this: your Apple Account (Apple ID) password, or the separate PIN the same YubiKey uses for websites and passkeys.
+
+Pairing shows up to four macOS dialogs in a row (titles as seen on macOS 27.3):
+
+| # | Dialog says | What to do |
+|---|---|---|
+| 1 | "Do you want to connect the inserted SmartCard with the current user?" | Click **Pair**. Nothing to type |
+| 2 | "SmartCard Pairing is trying to pair the current user with the SmartCard identity." | Touch ID, or **Use Password…** and your **Mac login password** |
+| 3 | "SmartCard Pairing is trying to sign data. Enter PIN to continue with SmartCard Pairing." | Your **YubiKey PIN** |
+| 4 | "SmartCard Pairing wants to use the "login" keychain. Please enter the keychain password." | Your **Mac login password** again |
+
+`provision-key.sh` prints this walkthrough immediately before opening the first dialog.
+
+If pairing fails with **"RSA signature verification failed, no match" (OSStatus -67808)**, macOS is still reading the certificates the key held *before* it was set up. The script has you unplug and replug the key and checks that macOS sees the new certificate before it opens the pairing dialog. If macOS is still behind, it restarts the smart-card service (`sudo killall ctkd`, which asks for your Mac login password) and checks again.
 
 ### Check Health / Uninstall
 

@@ -51,7 +51,7 @@ L1b is the general form of "a stale retry cannot cancel a pending lock": no even
 - The macOS shell (`Sources/SmartCardGuard`) builds on the GitHub macOS runner with warnings treated as errors.
 - `--status` with no guard running exits `3` and prints `AGENT_NOT_RUNNING` (asserted in CI).
 - `provision-key.sh` refuses to run without `--serial` (asserted in CI).
-- `scripts/test-provision-flow.sh` runs `provision-key.sh` against stand-in versions of `ykman`, `sc_auth`, `security` and the guard and makes 43 checks over 10 situations: a key with certificates is left alone without a flag; `--use-existing-piv` erases nothing; erasing needs the serial typed; only PIV is ever reset; the recovery code is saved and read back before it is set on the key, and is never set if saving fails; AES192 or TDES by firmware; a pairing that never happens is reported as such. This checks the script's decisions. It does not show that the real tools accept the commands.
+- `scripts/test-provision-flow.sh` runs `provision-key.sh` against stand-in versions of `ykman`, `sc_auth`, `security` and the guard and makes 69 checks over 13 situations: a key with certificates is left alone without a flag; `--use-existing-piv` erases nothing; erasing needs the serial typed; only PIV is ever reset; the recovery code is saved and read back before it is set on the key, and is never set if saving fails; AES192 or TDES by firmware; a pairing that never happens is reported as such; when macOS still shows the key's old certificates the smart-card service is restarted before pairing, and pairing is not attempted if that does not help. This checks the script's decisions. It does not show that the real tools accept the commands.
 
 ## 3. Observed on one Mac only
 
@@ -60,6 +60,17 @@ Apple M4 Max, macOS 27.3, YubiKey 5Ci firmware 5.2.6, password-started session:
 - Pairing, PIN unlock, pull-to-lock, wake-on-insert and re-arm worked (v0.1/v0.2.0 builds).
 - Stock `tokenRemovalAction` logged `returning: 0` on 5 of 5 removals.
 - Pull-to-lock took about 0.43–0.45 s in three timed trials.
+
+**First real run of the 0.3.0 branch (commit `65943f0`, 17 Dec 2026), one run:**
+
+- `provision-key.sh --wipe-existing-piv` ran every step against the real key: PIV reset, recovery code saved then set, PIN-protected management key (TDES branch), keys and certificates in 9a and 9d, PIN change, guard build and install.
+- **It then failed to pair.** macOS reported "SmartCard pairing failed … OSStatus error -67808 - RSA signature verification failed, no match". `sc_auth identities` still listed the key's *previous* certificate hashes under the previous token ID: macOS had not re-read the key after it was wiped and re-provisioned. The script reported "NOT PAIRED YET", which was true.
+- After unplugging the key, `sudo killall ctkd`, and replugging, macOS showed a new token ID and the new hashes, pairing succeeded, and the guard reported `ARMED`. Whether unplug and replug alone would have been enough was not tested.
+- The typed-serial check stopped a stray `)` (left over from a pasted command block that the shell rejected) from being taken as confirmation: "That does not match (')'). Nothing was changed."
+- The menu bar showed `Checking` while the key was unpaired.
+- The four pairing dialogs and their wording were captured in screenshots and are now quoted in the script and the README.
+
+Fixed in response, and covered by the flow test but **not yet re-run on the Mac**: the unplug/replug step with a check that macOS sees the new certificate, the service restart when it does not, the dialog-by-dialog walkthrough, discarding typed-ahead input before each question, and a single yes/no for filing the recovery code.
 
 ## 4. Not yet run by anyone
 
@@ -70,7 +81,9 @@ Each line is a claim the code makes that no test or person has confirmed. Cheape
 | The 0.3.0 menu bar, welcome dialog (shown once the guard is armed or no key is in), Check Setup dialog and lock-not-confirmed dialog look and behave as intended | Install the branch; click through the menu; pull the key once |
 | The lock is confirmed within 7 s (lock-state key or the system's lock notification), so a good lock is never reported as unconfirmed | Pull the key 10 times; the menu's last-lock line should say "confirmed" each time |
 | Sleep behaviour on real hardware (reported and unreported removals, dock re-enumeration on wake) | Sleep with the key in, pull it, wake; repeat docked; read the log |
-| `provision-key.sh` against a real key, including the AES192 branch | Run it on a firmware 5.4+ key (a YubiKey 5C NFC with 5.8) |
+| The AES192 branch of `provision-key.sh` on a real key | Run it on a firmware 5.4+ key (a YubiKey 5C NFC with 5.8) |
+| The new re-read step: does unplug and replug alone make macOS see new certificates, or is the service restart always needed? | Re-provision once and note which message the script prints |
+| Pull-to-lock, lock confirmation and sleep behaviour on the 0.3.0 build | Pull the key 10 times; sleep, pull, wake; read the menu's last-lock line |
 | `--use-existing-piv` on a key that was set up elsewhere | A key with existing PIV certificates and a known PIN |
 | Filing the recovery code: the 1Password command-line save, and the guided route for Apple Passwords and Chrome | Run each choice once and check the entry exists |
 | `install.sh` on a Mac that has never had the guard | Fresh user account or a second Mac |

@@ -197,7 +197,7 @@ final class GuardController: NSObject {
             return Presentation(
                 symbol: "lock.open", badge: "",
                 headline: "Unarmed. No paired key plugged in.",
-                detail: "Plug in your paired key to arm. Touch ID and password always work.")
+                detail: "Plug in your paired key to arm. Touch ID and your Mac login password always work.")
         case .lockUnavailable:
             return Presentation(
                 symbol: "xmark.octagon.fill", badge: "Lock off",
@@ -358,9 +358,14 @@ final class GuardController: NSObject {
             Open lock: not armed. No paired key is plugged in.
             Words next to the icon: something needs your attention. Click the icon to see what.
 
-            \(armed ? "Your key is in and the guard is armed. Try it now: pull the key, plug it back in, then unlock with your PIN or Touch ID." : "Plug in your paired key and the icon changes to a shield.")
+            \(armed ? "Your key is in and the guard is armed. Try it now: pull the key, then plug it back in and unlock." : "Plug in your paired key and the icon changes to a shield.")
 
-            You can always unlock with Touch ID or your password, with or without the key.
+            What the lock screen asks for:
+            Key plugged in: it says PIN. That is your YubiKey PIN, the 6 to 8 digits you chose for this key.
+            Key not plugged in: it says Password. That is your Mac login password.
+            Touch ID works either way. It never asks for your Apple Account password.
+
+            You can always unlock with Touch ID or your Mac login password, with or without the key.
             """
             let choice = self.ask(title: "Walk-Away Guard is running", text: text, buttons: ["OK", "Check Setup…"])
             if choice != nil {
@@ -419,7 +424,7 @@ final class GuardController: NSObject {
 
         switch screenLockDelayDescription() {
         case "immediate"?:
-            lines.append("\(ok) macOS asks for your password immediately after sleep or screen saver.")
+            lines.append("\(ok) macOS asks for your Mac login password (or YubiKey PIN, or Touch ID) immediately after sleep or screen saver.")
         case let other?:
             lines.append("\(warn) macOS password delay after sleep or screen saver is \"\(other)\", not immediate. Pulling your key still locks, but closing the lid or the screen saver alone may not. Change it in System Settings > Lock Screen.")
         case nil:
@@ -427,7 +432,7 @@ final class GuardController: NSObject {
         }
 
         if isEnforceSmartCardEnabled() {
-            lines.append("\(warn) This Mac is set to require a smart card to log in. Password and Touch ID login are turned off by that policy, not by this guard.")
+            lines.append("\(warn) This Mac is set to require a smart card to log in. Mac login password and Touch ID login are turned off by that policy, not by this guard.")
         }
 
         lines.append(lastLockLine())
