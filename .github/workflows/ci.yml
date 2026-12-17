@@ -23,8 +23,8 @@ jobs:
       - name: Build (Swift 6, warnings are errors)
         run: swift build -c release -Xswiftc -warnings-as-errors
 
-      - name: Unit tests for the lock decision logic
-        run: swift test
+      - name: Unit tests and bounded exhaustive check of the lock decisions
+        run: swift test 2>&1 | tee test.log && grep -E 'Exhaustive check|Random check' test.log
 
       - name: Status command reports a guard that is not running
         run: |

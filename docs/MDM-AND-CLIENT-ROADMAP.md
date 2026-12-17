@@ -6,7 +6,7 @@
 
 ## 1. Deliver Screen-Lock Policy via MDM (Not `defaults write`)
 
-Since macOS 10.13.4, user-level `defaults write com.apple.screensaver askForPassword` is ignored by `loginwindow`. Always enforce immediate lock via MDM (`ManageEngine Endpoint Central`, `Jamf`, `Kandji`) using [`profiles/ITHelp-ScreenSaver-ImmediateLock.mobileconfig`](../profiles/ITHelp-ScreenSaver-ImmediateLock.mobileconfig):
+User-level `defaults write com.apple.screensaver askForPassword` has been reported by administrators since macOS 10.13 (Jamf Nation, 2017 onward) to have no effect; Apple does not document the change. Enforce immediate lock via MDM (`ManageEngine Endpoint Central`, `Jamf`, `Kandji`) using [`profiles/ITHelp-ScreenSaver-ImmediateLock.mobileconfig`](../profiles/ITHelp-ScreenSaver-ImmediateLock.mobileconfig):
 
 - `PayloadType`: `com.apple.screensaver`
 - `askForPassword`: `true`
@@ -32,16 +32,22 @@ Apple's `com.apple.security.smartcard` payload specifies **`Duplicates allowed: 
 
 ## 3. Health Monitoring via MDM (`--status --json`)
 
-`ithelp-smartcard-guard` includes a built-in synchronous health probe suitable for MDM custom scripts or monitoring checks:
+`--status` reports what the **running** guard last recorded about itself and verifies that the process is alive. It does not re-derive what the state ought to be, so a dead or unloaded guard is reported as such.
 
 ```bash
 ~/.local/libexec/ithelp-smartcard-guard --status --json
 ```
 
-Exit codes:
-- `0` — `ARMED_READY` (paired PIV token currently inserted and lock symbol resolved)
-- `1` — `UNARMED_NO_TOKEN` or `UNARMED_UNPAIRED_TOKEN_PRESENT`
-- `2` — `ERROR_SYMBOL_UNAVAILABLE` (`SACLockScreenImmediate` could not be resolved on this macOS build)
+Run as root (the usual MDM context) it reports on the user logged in at the console, so call the binary by its full path inside that user's home.
+
+| Exit | `state` | Meaning |
+|---|---|---|
+| `0` | `ARMED` | Paired key in, guard armed |
+| `1` | `UNARMED_NO_KEY`, `UNARMED_CHECKING_KEY`, `UNARMED_AWAITING_UNLOCK`, `UNARMED_KEY_UNREADABLE`, `UNARMED_KEY_NOT_PAIRED`, `LOCKING` | Guard running, not armed right now |
+| `2` | `ERROR_LOCK_UNAVAILABLE`, `ERROR_LOCK_NOT_CONFIRMED` | Guard running but cannot lock, or its last lock was not confirmed |
+| `3` | `AGENT_NOT_RUNNING` | No guard running for that user. Pulling the key does nothing |
+
+For fleet monitoring, alert on `2` and `3`. `1` is normal whenever the user has taken the key with them.
 
 ---
 

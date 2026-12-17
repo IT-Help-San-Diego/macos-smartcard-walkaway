@@ -126,17 +126,24 @@ public struct GuardConfig: Equatable, Sendable {
     public var pairingPollsOnInsert: Int = 60
     /// Pairing checks after an unlock, wake reconciliation or manual re-scan.
     public var pairingPollsOnRescan: Int = 15
+    /// Once the quick retries are used up, a key that is plugged in but not armed is looked at
+    /// again this often for as long as it stays in. This is the only recurring timer, and it
+    /// exists so that a missed notification or a late pairing cannot leave the guard unarmed.
+    public var slowRecheck: TimeInterval = 30.0
 
     public init() {}
 }
 
 public struct GuardCore: Sendable {
+    /// Why a plugged-in key is not armed (yet).
+    enum Standing: Equatable, Sendable {
+        case checking, awaitingUnlock, unreadable, unpaired
+    }
+
     enum Phase: Equatable, Sendable {
-        case checking(generation: UInt64, attempt: Int, pollsLeft: Int)
-        case awaitingUnlock
         case armed
-        case unpaired
-        case unreadable
+        /// Every unarmed key has exactly one live check, identified by `generation`.
+        case unarmed(generation: UInt64, attempt: Int, pollsLeft: Int, standing: Standing)
     }
 
     public let config: GuardConfig
@@ -172,12 +179,12 @@ public struct GuardCore: Sendable {
         if armed > 0 { return .armed(count: armed) }
         var checking = false, awaiting = false, unreadable = false, unpaired = false
         for phase in phases.values {
-            switch phase {
+            guard case .unarmed(_, _, _, let standing) = phase else { continue }
+            switch standing {
             case .checking: checking = true
             case .awaitingUnlock: awaiting = true
             case .unreadable: unreadable = true
             case .unpaired: unpaired = true
-            case .armed: break
             }
         }
         if checking { return .checking }
@@ -207,10 +214,7 @@ public struct GuardCore: Sendable {
 
         case .tokenInserted(let id):
             guard env.presentTokens.contains(id) else { break }
-            switch phases[id] {
-            case .armed, .checking:
-                break // already handled or a check is in flight
-            default:
+            if needsFreshCheck(id) {
                 beginVerify(id, polls: config.pairingPollsOnInsert, &out)
             }
 
@@ -228,44 +232,65 @@ public struct GuardCore: Sendable {
             }
 
         case .verified(let id, let generation, let result):
-            guard case .checking(let gen, let attempt, let polls)? = phases[id], gen == generation else {
+            guard case .unarmed(let gen, let attempt, let polls, let standing)? = phases[id], gen == generation else {
                 break // answer to a check that has been superseded
             }
             guard env.presentTokens.contains(id) else {
                 phases[id] = nil
                 break
             }
+            var newStanding = standing
+            var newAttempt = attempt
+            var newPolls = polls
+            let delay: TimeInterval
             switch result {
             case .matched:
                 knownPaired.insert(id)
                 arm(id, why: "certificate matches a paired identity", env, &out)
-            case .unreadable:
-                if knownPaired.contains(id) {
-                    arm(id, why: "verified earlier in this session", env, &out)
-                } else if env.screenLocked {
-                    phases[id] = .awaitingUnlock
+                return out
+            case .unreadable where knownPaired.contains(id):
+                arm(id, why: "verified earlier in this session", env, &out)
+                return out
+            case .unreadable where env.screenLocked:
+                newStanding = .awaitingUnlock
+                delay = config.slowRecheck
+                if standing != .awaitingUnlock {
                     out.append(.log("Key \(id) inserted while the screen is locked; it will be checked after unlock."))
-                    out.append(.wakeDisplay)
-                } else if attempt < config.retryDelays.count {
-                    phases[id] = .checking(generation: gen, attempt: attempt + 1, pollsLeft: polls)
-                    out.append(.schedule(.verifyRetry(id, gen), after: config.retryDelays[attempt]))
+                    if standing == .checking && attempt == 0 {
+                        out.append(.wakeDisplay)
+                    }
+                }
+            case .unreadable:
+                if attempt < config.retryDelays.count {
+                    newStanding = .checking
+                    delay = config.retryDelays[attempt]
+                    newAttempt = attempt + 1
                 } else {
-                    phases[id] = .unreadable
-                    out.append(.log("Key \(id): no certificate became readable after \(config.retryDelays.count) retries. NOT armed."))
+                    newStanding = .unreadable
+                    delay = config.slowRecheck
+                    if standing != .unreadable {
+                        out.append(.log("Key \(id): no certificate became readable after \(config.retryDelays.count) quick retries. NOT armed; checking again every \(Int(config.slowRecheck)) s."))
+                    }
                 }
             case .unmatched:
                 knownPaired.remove(id)
                 if polls > 0 {
-                    phases[id] = .checking(generation: gen, attempt: attempt, pollsLeft: polls - 1)
-                    out.append(.schedule(.verifyRetry(id, gen), after: config.pairingPollInterval))
+                    newStanding = .checking
+                    delay = config.pairingPollInterval
+                    newPolls = polls - 1
                 } else {
-                    phases[id] = .unpaired
-                    out.append(.log("Key \(id) is not paired to this account. NOT armed."))
+                    newStanding = .unpaired
+                    delay = config.slowRecheck
+                    if standing != .unpaired {
+                        out.append(.log("Key \(id) is not paired to this account. NOT armed; checking again every \(Int(config.slowRecheck)) s."))
+                    }
                 }
             }
+            phases[id] = .unarmed(generation: gen, attempt: newAttempt, pollsLeft: newPolls, standing: newStanding)
+            out.append(.schedule(.verifyRetry(id, gen), after: delay))
 
         case .timer(.verifyRetry(let id, let generation)):
-            guard case .checking(let gen, _, _)? = phases[id], gen == generation else { break }
+            guard case .unarmed(let gen, _, _, _)? = phases[id], gen == generation else { break }
             guard env.presentTokens.contains(id) else {
                 phases[id] = nil
                 break
@@ -277,7 +302,7 @@ public struct GuardCore: Sendable {
             pendingRemoval[id] = nil
             if env.presentTokens.contains(id) {
                 out.append(.log("Key \(id) is back within the debounce window; treating as a USB glitch."))
-                if phases[id] == nil {
+                if needsFreshCheck(id) {
                     beginVerify(id, polls: config.pairingPollsOnRescan, &out)
                 }
             } else {
@@ -291,7 +316,7 @@ public struct GuardCore: Sendable {
             for id in pendingRemoval.keys.sorted() {
                 pendingRemoval[id] = nil
                 if env.presentTokens.contains(id) {
-                    if phases[id] == nil {
+                    if needsFreshCheck(id) {
                         beginVerify(id, polls: config.pairingPollsOnRescan, &out)
                     }
                 } else {
@@ -338,11 +363,14 @@ public struct GuardCore: Sendable {
 
         case .willSleep:
             wakeSettling = nil
-            if !pendingRemoval.isEmpty {
-                // The key was pulled moments before sleep. There is no time left to debounce.
-                let ids = pendingRemoval.keys.sorted()
-                pendingRemoval.removeAll()
-                requestLock("paired key \(ids.joined(separator: ", ")) removed just before sleep", env, &out)
+            // A key pulled moments before sleep: there is no time left to debounce.
+            let gone = pendingRemoval.keys.filter { !env.presentTokens.contains($0) }.sorted()
+            pendingRemoval.removeAll()
+            if !gone.isEmpty {
+                requestLock("paired key \(gone.joined(separator: ", ")) removed just before sleep", env, &out)
+            }
+            for id in env.presentTokens.sorted() where needsFreshCheck(id) && phases[id] == nil {
+                beginVerify(id, polls: config.pairingPollsOnRescan, &out)
             }
             // Armed keys stay armed across sleep on purpose.
 
@@ -366,7 +394,7 @@ public struct GuardCore: Sendable {
 
     private mutating func beginVerify(_ id: TokenID, polls: Int, _ out: inout [Effect]) {
         let gen = next()
-        phases[id] = .checking(generation: gen, attempt: 0, pollsLeft: polls)
+        phases[id] = .unarmed(generation: gen, attempt: 0, pollsLeft: polls, standing: .checking)
         out.append(.verify(id, generation: gen))
     }
 
@@ -374,13 +402,17 @@ public struct GuardCore: Sendable {
         for id in phases.keys.sorted() where !env.presentTokens.contains(id) && phases[id] != .armed {
             phases[id] = nil
         }
-        for id in env.presentTokens.sorted() {
-            switch phases[id] {
-            case .armed, .checking:
-                continue
-            default:
-                beginVerify(id, polls: config.pairingPollsOnRescan, &out)
-            }
+        for id in env.presentTokens.sorted() where needsFreshCheck(id) {
+            beginVerify(id, polls: config.pairingPollsOnRescan, &out)
+        }
+    }
+
+    /// True unless the key is armed or already in its quick-check phase.
+    private func needsFreshCheck(_ id: TokenID) -> Bool {
+        switch phases[id] {
+        case .armed?: return false
+        case .unarmed(_, _, _, .checking)?: return false
+        default: return true
         }
     }
 
