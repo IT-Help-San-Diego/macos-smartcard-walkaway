@@ -69,13 +69,15 @@ jobs:
       - name: Type-check the model and its proofs (no sorry)
         working-directory: lean
         run: |
-          if grep -nE '\bsorry\b|^\s*axiom\s+' WalkAwayCore.lean; then
-            echo "ERROR: sorry or custom axiom found in WalkAwayCore.lean"
+          # A `sorry` makes Lean print a warning, and shows up as `sorryAx` in the axiom step below,
+          # so the word itself is not searched for (the file's own comments use it).
+          if grep -nE '^\s*axiom\s+' WalkAwayCore.lean; then
+            echo "ERROR: custom axiom declared in WalkAwayCore.lean"
             exit 1
           fi
           lean WalkAwayCore.lean 2>&1 | tee check.log
-          if grep -qE 'error|warning' check.log; then
-            echo "ERROR: Lean reported errors or warnings"
+          if [ -s check.log ]; then
+            echo "ERROR: Lean reported errors or warnings (shown above)"
             exit 1
           fi
 
