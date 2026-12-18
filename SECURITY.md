@@ -34,6 +34,25 @@ That last one matters as much as the others. A wrong claim in the documents is a
 and the weaknesses we know about and have not fixed. Reports that add evidence to one of those
 are still welcome.
 
+## An old public key in the history (known, and harmless)
+
+Commit `54f1a2c` added a stray file named `-` by mistake, and the next commit deleted it. The
+file is a 2048-bit RSA **public** key: the public half of a smart-card key that was once on the
+owner's YubiKey. You do not need to report it.
+
+- A public key is the part that is meant to be seen. Nobody can unlock, sign or log in with it.
+- The key it belongs to no longer exists. The YubiKey's smart-card compartment has been erased
+  and set up again since, which destroys the private half. The owner states this, and the
+  erase-and-set-up runs are recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
+- Its identity hash is `49EC746AF8181F22BD9CEB7BBEA646E94E098A80`. That is not the key paired
+  with the test Mac today. The same hash appears on purpose in `scripts/test-provision-flow.sh`,
+  as the example of an out-of-date key.
+
+The history was deliberately not rewritten to hide it. A rewrite would have broken the
+signatures on earlier commits and changed every later commit's hash, and the file would still
+have been reachable on GitHub through the first pull request. Saying so plainly is better than
+appearing clean.
+
 ## Supported versions
 
 There are no tagged releases yet. Fixes go to `main`.
