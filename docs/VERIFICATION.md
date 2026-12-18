@@ -55,7 +55,7 @@ L1b is the general form of "a stale retry cannot cancel a pending lock": no even
 - The macOS shell (`Sources/SmartCardGuard`) builds on the GitHub macOS runner with warnings treated as errors.
 - `--status` with no guard running exits `3` and prints `AGENT_NOT_RUNNING` (asserted in CI).
 - `provision-key.sh` refuses to run without `--serial` (asserted in CI).
-- `scripts/test-provision-flow.sh` runs `provision-key.sh` against stand-in versions of `ykman`, `sc_auth`, `security` and the guard and makes 162 checks over 27 situations: a key with certificates is left alone without a flag; `--use-existing-piv` erases nothing; erasing needs the serial typed; only PIV is ever reset; the recovery code is saved and read back before it is set on the key, and is never set if saving fails; AES192 or TDES by firmware; a pairing that never happens is reported as such; when macOS still shows the key's old certificates the smart-card service is restarted before pairing, and pairing is not attempted if that does not help. This checks the script's decisions. It does not show that the real tools accept the commands.
+- `scripts/test-provision-flow.sh` runs `provision-key.sh` against stand-in versions of `ykman`, `sc_auth`, `security` and the guard and makes 165 checks over 27 situations: a key with certificates is left alone without a flag; `--use-existing-piv` erases nothing; erasing needs the serial typed; only PIV is ever reset; the recovery code is saved and read back before it is set on the key, and is never set if saving fails; AES192 or TDES by firmware; a pairing that never happens is reported as such; when macOS still shows the key's old certificates the smart-card service is restarted before pairing, and pairing is not attempted if that does not help. This checks the script's decisions. It does not show that the real tools accept the commands.
 
 ## 3. Observed on one Mac only
 
@@ -128,6 +128,12 @@ The reviewer also pointed out that a clean run on a Mac with no other pairing ca
 - The script says when 1Password's command-line tool is missing, and `uninstall.sh` prints the unpair command with each paired hash filled in.
 
 The flow test cannot see whether the real `ykman` still prints anything after its standard output is hidden; its stand-in prints nothing either way.
+
+**Restart and Login Items (same day), from reading Apple's and Yubico's documentation and reports by others. Nothing in this paragraph has been run on the Mac:**
+
+- The installer now uses `launchctl bootout`, `enable` and `bootstrap` in place of the legacy `load -w`, waits for the old copy to go, retries, falls back to `load -w`, and reports macOS's own error text. `scripts/test-install-flow.sh` makes 24 checks over 6 situations against a stand-in `launchctl`: accepted, slow to stop, refused then accepted the old way, refused outright, previously switched off, and run as a step of set-up. Three planted bugs were each caught. What the real `launchctl` does in each case is not tested.
+- `--status` reports `installed` and `startup_switch`, and words the not-running case three ways: not installed, switched off, or installed but not running (check Login Items). The reader for `launchctl print-disabled` output is unit-tested against both spellings that have shipped; whether a switch flipped in System Settings shows up in that output on macOS 27 is not known, and reports by others describe a second mechanism that it would not show.
+- The closing card, the welcome dialog and the README say what the first login after a restart asks for. That the first login wants the password and not Touch ID is Apple's documented rule. That a plugged-in key turns the box into a PIN box is documented by Yubico. Whether the PIN is accepted there on this Mac has not been tried.
 
 ## 4. Not yet run by anyone
 

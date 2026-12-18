@@ -512,6 +512,15 @@ closing_card() {
             echo "    Enter PIN for 'Certificate For PIV Authentication (...)':"
             echo "That is your YUBIKEY PIN. A wrong entry uses one of its three tries. With the"
             echo "key unplugged the same prompt says 'Password:' and wants your MAC LOGIN PASSWORD."
+            echo ""
+            echo "After a restart:"
+            echo "  1. The first login wants your MAC LOGIN PASSWORD. Touch ID does not work until"
+            echo "     you have typed it once. That is Apple's rule, not this guard's."
+            echo "  2. If the key is plugged in and the box says PIN, it wants your YUBIKEY PIN. A"
+            echo "     Mac password typed there uses one of the PIN's three tries. If unsure, unplug"
+            echo "     the key and the box goes back to Password."
+            echo "  3. A few seconds after your desktop appears, the guard starts by itself. Look"
+            echo "     for the shield in the menu bar. No shield? Run the status command below."
             ;;
         paired_unarmed)
             echo "The key IS paired, but the guard has NOT ARMED yet, so pulling the key will not"

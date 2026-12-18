@@ -381,6 +381,8 @@ final class GuardController: NSObject {
             Key not plugged in: it says Password. That is your Mac login password.
             Touch ID works either way. It never asks for your Apple Account password.
 
+            After a restart: the first login wants your Mac login password. Touch ID does not work until you have typed it once. If the key is plugged in and the box says PIN, that is your YubiKey PIN, and a wrong entry uses one of its three tries. The guard then starts by itself; look for this icon.
+
             You can always unlock with Touch ID or your Mac login password, with or without the key.
             """
             let choice = self.ask(title: "Walk-Away Guard is running", text: text, buttons: ["OK", "Check Setup…"])
@@ -445,6 +447,12 @@ final class GuardController: NSObject {
             lines.append("\(warn) macOS password delay after sleep or screen saver is \"\(other)\", not immediate. Pulling your key still locks, but closing the lid or the screen saver alone may not. Change it in System Settings > Lock Screen.")
         case nil:
             lines.append("\(warn) Could not read the macOS password-after-sleep setting. Check System Settings > Lock Screen.")
+        }
+
+        // Only the "off" case is reported. "On" would claim more than this tool can know:
+        // macOS has a second switch, in Login Items, that it does not let this tool read.
+        if guardStartupSwitch(uid: getuid()) == .off {
+            lines.append("\(bad) The guard has been switched off for start-up, so it will NOT start the next time you log in or restart. Turn 'ithelp-smartcard-guard' back on in \(loginItemsWhere).")
         }
 
         if isEnforceSmartCardEnabled() {

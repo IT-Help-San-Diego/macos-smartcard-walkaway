@@ -382,6 +382,9 @@ check "closing card says the code is not filed when it is not" says "Recovery co
 check "closing card shows the guard's own state" says "Guard:          ARMED"
 check "closing card shows the status command with a short path" says "Check it any time:   ~/.local/libexec/ithelp-smartcard-guard --status"
 check "closing card says how to check and remove" says "Remove it:"
+check "closing card says what the first login after a restart wants" says "The first login wants your MAC LOGIN PASSWORD"
+check "closing card warns about typing the Mac password into a PIN box" says "uses one of the PIN's three tries"
+check "closing card says the guard starts by itself after a restart" says "the guard starts by itself"
 run tidy-1p "$PIV_EMPTY" $'11111111\n\n\n\n1\ny\n' --serial 11111111
 check "says when 1Password's command-line tool is missing" says "is not installed or not signed in"
 check "closing card says filed when it is" says "Recovery code:  filed"

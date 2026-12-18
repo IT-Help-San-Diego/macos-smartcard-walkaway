@@ -3,6 +3,7 @@
 
 #if os(macOS)
 import Foundation
+import WalkAwayCore
 
 /// `--status [--json]`: reports what the RUNNING guard says, and says so plainly when no guard
 /// is running. Exit codes: 0 armed, 1 running but not armed, 2 error state, 3 guard not running.
@@ -11,10 +12,14 @@ import Foundation
 func runStatusCLI(asJSON: Bool) -> Never {
     var user = NSUserName()
     var home = NSHomeDirectory()
+    var uid = getuid()
     if getuid() == 0, let console = consoleUser(), let consoleHome = NSHomeDirectoryForUser(console) {
         user = console
         home = consoleHome
+        if let entry = getpwnam(console) { uid = entry.pointee.pw_uid }
     }
+    let installed = guardIsInstalled(home: home)
+    let startup = guardStartupSwitch(uid: uid)
 
     let saved = StateFile.read(home: home)
     let running = saved.map { processIsGuard(pid: $0.pid) } ?? false
@@ -34,7 +39,14 @@ func runStatusCLI(asJSON: Bool) -> Never {
         }
     } else {
         state = "AGENT_NOT_RUNNING"
-        summary = "The walk-away guard is not running for \(user). Pulling the key will NOT lock this Mac."
+        let notLocking = "Pulling the key will NOT lock this Mac."
+        if !installed {
+            summary = "The walk-away guard is not installed for \(user). \(notLocking) To install it, run scripts/install.sh."
+        } else if startup == .off {
+            summary = "The walk-away guard is installed for \(user) but has been SWITCHED OFF, so macOS did not start it. \(notLocking) To turn it back on: open \(loginItemsWhere), switch 'ithelp-smartcard-guard' on, then log out and back in."
+        } else {
+            summary = "The walk-away guard is installed for \(user) but is not running. \(notLocking) Log out and back in. If it still does not start, open \(loginItemsWhere) and check that 'ithelp-smartcard-guard' is switched on: macOS can block it there without telling this tool."
+        }
         exitCode = 3
     }
 
@@ -47,6 +59,8 @@ func runStatusCLI(asJSON: Bool) -> Never {
         "paired_identity_count": pairedTokenHashes(forUser: user).count,
         "lock_function_available": LockBackend.canResolveSymbol(),
         "enforce_smartcard": isEnforceSmartCardEnabled(),
+        "installed": installed,
+        "startup_switch": startup?.rawValue ?? "unknown",
     ]
     if let saved, running {
         payload["agent_version"] = saved.version

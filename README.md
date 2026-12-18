@@ -216,6 +216,17 @@ Pairing shows up to four macOS dialogs in a row (titles as seen on macOS 27.3):
 
 If pairing fails with **"RSA signature verification failed, no match" (OSStatus -67808)**, macOS is still reading the certificates the key held *before* it was set up. The script has you unplug and replug the key and checks that macOS sees the new certificate before it opens the pairing dialog. If macOS is still behind, it restarts the smart-card service (`sudo killall ctkd`, which asks for your Mac login password) and checks again.
 
+### After a restart
+
+1. **The first login wants your Mac login password.** Touch ID does not work until you have typed it once. That is Apple's rule ([If Touch ID isn't working on Mac](https://support.apple.com/102356)), not this guard's.
+2. **If the key is plugged in, the box may say PIN.** That is your YubiKey PIN. A Mac password typed into it uses one of the PIN's three tries. If unsure, unplug the key and the box goes back to Password. Whether the PIN is accepted at that first screen can depend on which card was used last ([Yubico, *macOS login: Advanced topics*](https://support.yubico.com/hc/en-us/articles/19506639966236-YubiKey-for-macOS-login-Advanced-topics)); the password always is.
+3. **The guard starts by itself** a few seconds after your desktop appears. It is registered to start at every login and to be restarted if it ever quits. It does not run at the login window; there is no session to protect yet.
+4. **No shield in the menu bar?** Run `~/.local/libexec/ithelp-smartcard-guard --status`. It says whether the guard is installed, running, or has been switched off.
+
+**The one way it silently stops:** macOS lists the guard in *System Settings > General > Login Items & Extensions* as `ithelp-smartcard-guard`, with a generic icon, because it is built on your Mac and not signed with an Apple developer certificate. If that switch is turned off, macOS stops starting the guard at login and pulling the key stops locking the Mac. Only you can turn it back on; this project deliberately does not, because Apple's position is that the switch belongs to the person at the keyboard. `--status`, **Check Setup…** and the installer tell you when they can see it is off. macOS has a second form of that switch which it gives no supported way to read, so "installed but not running" always comes with the instruction to look there.
+
+**For IT administrators:** a device-management profile with the `com.apple.servicemanagement` payload and a `Label` rule for `tech.it-help.smartcard-guard` approves the item and stops users switching it off ([Apple Platform Deployment](https://support.apple.com/guide/deployment/dep07b92494/web)). Apple documents the rule types; that a `Label` rule covers a locally built, ad-hoc-signed tool is reported by administrators, not stated by Apple, and has not been tested here.
+
 ### Check Health / Uninstall
 
 ```bash
@@ -223,6 +234,7 @@ If pairing fails with **"RSA signature verification failed, no match" (OSStatus 
 ~/.local/libexec/ithelp-smartcard-guard --status --json
 swift test                                                # unit tests + bounded exhaustive check of the lock logic
 ./scripts/test-provision-flow.sh                          # provisioning decisions, against stand-in tools
+./scripts/test-install-flow.sh                            # installer decisions, against stand-in tools
 ./scripts/uninstall.sh
 ```
 

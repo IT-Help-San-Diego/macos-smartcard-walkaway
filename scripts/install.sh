@@ -16,6 +16,16 @@ PLIST_DIR="$HOME/Library/LaunchAgents"
 LABEL="tech.it-help.smartcard-guard"
 PLIST_PATH="$PLIST_DIR/${LABEL}.plist"
 LOG_PATH="$HOME/Library/Logs/ithelp-smartcard-guard.log"
+DOMAIN="gui/$(id -u)"
+LOGIN_ITEMS="System Settings > General > Login Items & Extensions"
+
+# True if launchd currently has the guard loaded in this login session.
+guard_is_loaded() { launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; }
+# True if launchd has been told not to start the guard (one of two ways macOS can block it;
+# the Login Items switch is the other, and no supported command reads that one).
+guard_is_switched_off() {
+    launchctl print-disabled "$DOMAIN" 2>/dev/null | grep -Eq "\"$LABEL\" => (disabled|true)"
+}
 
 MENUBAR_ARG=""
 if [[ "${1:-}" == "--no-menubar" ]]; then
@@ -48,7 +58,15 @@ BUILT="$(cd "$REPO_ROOT" && swift build -c release --show-bin-path)/ithelp-smart
 mkdir -p "$BIN_DIR" "$PLIST_DIR" "$HOME/Library/Logs"
 
 step 2 "Stopping any earlier copy and installing the new one..."
-launchctl unload "$PLIST_PATH" 2>/dev/null || true
+WAS_SWITCHED_OFF=0
+guard_is_switched_off && WAS_SWITCHED_OFF=1
+# bootout returns before the old copy has fully gone, and starting the new one too soon fails,
+# so wait until launchd no longer lists it.
+launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    guard_is_loaded || break
+    sleep 0.5
+done
 cp -f "$BUILT" "$BIN_PATH"
 chmod 755 "$BIN_PATH"
 codesign --force --sign "${CODESIGN_IDENTITY:--}" "$BIN_PATH" 2>/dev/null || note "Could not re-sign the binary; continuing with the build's own signature."
@@ -93,8 +111,26 @@ ${MENUBAR_ARG}    </array>
 </plist>
 EOF
 plutil -lint "$PLIST_PATH" >/dev/null
-launchctl load -w "$PLIST_PATH"
-note "macOS may show a 'Background Items Added' notice. That is this guard."
+if [[ "$WAS_SWITCHED_OFF" -eq 1 ]]; then
+    note "This guard had been switched off. Installing it is you asking for it, so it is"
+    note "switched back on now."
+fi
+launchctl enable "$DOMAIN/$LABEL" 2>/dev/null || true
+STARTED=0
+START_ERROR=""
+for _ in 1 2 3; do
+    if START_ERROR="$(launchctl bootstrap "$DOMAIN" "$PLIST_PATH" 2>&1)"; then STARTED=1; break; fi
+    guard_is_loaded && { STARTED=1; break; }
+    sleep 1
+done
+if [[ "$STARTED" -ne 1 ]]; then
+    note "macOS did not accept the start-up request the current way (${START_ERROR:-no reason given})."
+    note "Trying the older way."
+    launchctl load -w "$PLIST_PATH" 2>/dev/null || true
+fi
+note "macOS may show a 'Background Items Added' notice. That is this guard: leave it on."
+note "If you ever switch 'ithelp-smartcard-guard' off in $LOGIN_ITEMS,"
+note "the guard stops starting at login and pulling your key stops locking this Mac."
 
 step 5 "Asking the running guard how it is doing..."
 STATE="AGENT_NOT_RUNNING"
@@ -110,7 +146,9 @@ done
 if [[ "${WALKAWAY_NESTED:-0}" == "1" ]]; then
     case "$STATE" in
         AGENT_NOT_RUNNING|"")
-            note "PROBLEM: the guard was installed but is not running. See:  tail -n 20 '$LOG_PATH'"
+            note "PROBLEM: the guard was installed but is not running. Pulling your key will NOT lock."
+            note "Check that 'ithelp-smartcard-guard' is switched on in $LOGIN_ITEMS,"
+            note "then run install.sh again. The log may say more:  tail -n 20 '$LOG_PATH'"
             exit 1 ;;
         ARMED) note "The guard is running and already armed." ;;
         *)     note "The guard is running. It arms once the key is paired, which is the next step." ;;
@@ -136,7 +174,10 @@ case "$STATE" in
         ;;
     AGENT_NOT_RUNNING|"")
         echo "PROBLEM: the guard was installed but is not running. Pulling your key will NOT lock."
-        echo "Look at the end of the log for the reason:  tail -n 20 '$LOG_PATH'"
+        echo "The usual reason: 'ithelp-smartcard-guard' is switched off in"
+        echo "  $LOGIN_ITEMS"
+        echo "Switch it on there, then run install.sh again. Only you can flip that switch; this"
+        echo "script will not do it for you. The log may say more:  tail -n 20 '$LOG_PATH'"
         exit 1
         ;;
     *)

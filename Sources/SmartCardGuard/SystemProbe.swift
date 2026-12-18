@@ -152,6 +152,30 @@ func screenLockDelayDescription() -> String? {
     return nil
 }
 
+let guardLaunchLabel = "tech.it-help.smartcard-guard"
+let loginItemsWhere = "System Settings > General > Login Items & Extensions"
+
+/// Whether the per-user start-up file for the guard exists in `home`.
+func guardIsInstalled(home: String) -> Bool {
+    FileManager.default.fileExists(atPath: home + "/Library/LaunchAgents/\(guardLaunchLabel).plist")
+}
+
+/// What launchd says about starting the guard for `uid`, or nil if launchctl could not be run.
+/// See `StartupSwitch`: this cannot see the separate Login Items decision.
+func guardStartupSwitch(uid: uid_t) -> StartupSwitch? {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    process.arguments = ["print-disabled", "gui/\(uid)"]
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+    do { try process.run() } catch { return nil }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else { return nil }
+    return startupSwitch(fromPrintDisabled: String(decoding: data, as: UTF8.self), label: guardLaunchLabel)
+}
+
 /// The user logged in at the console, for when `--status` is run by root (MDM agents).
 func consoleUser() -> String? {
     var uid: uid_t = 0

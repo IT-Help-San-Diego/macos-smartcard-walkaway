@@ -8,7 +8,7 @@ PLIST_PATH="$HOME/Library/LaunchAgents/${LABEL}.plist"
 BIN_PATH="$HOME/.local/libexec/ithelp-smartcard-guard"
 STATE_DIR="$HOME/Library/Application Support/${LABEL}"
 
-launchctl unload "$PLIST_PATH" 2>/dev/null || true
+launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || launchctl unload "$PLIST_PATH" 2>/dev/null || true
 rm -f "$PLIST_PATH" "$BIN_PATH"
 rm -rf "$STATE_DIR"
 defaults delete "$LABEL" 2>/dev/null || true

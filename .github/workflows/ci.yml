@@ -67,6 +67,17 @@ jobs:
       - name: Provisioning decisions, against stand-in tools
         run: ./scripts/test-provision-flow.sh
 
+      - name: Installer decisions, against stand-in tools
+        run: ./scripts/test-install-flow.sh
+
+      - name: Status command says whether the guard is installed and switched off
+        run: |
+          BIN="$(swift build -c release --show-bin-path)/ithelp-smartcard-guard"
+          "$BIN" --status --json | tee status.json || true
+          grep -q '"installed" : false' status.json
+          grep -Eq '"startup_switch" : "(not_overridden|on|off|unknown)"' status.json
+          "$BIN" --status | sed -n '2p' | grep -q "is not installed"
+
       - name: Verify provision-key.sh stops when no key is found
         run: |
           if YKMAN=/usr/bin/true ./scripts/provision-key.sh >/dev/null 2>&1; then
