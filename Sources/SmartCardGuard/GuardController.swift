@@ -26,8 +26,13 @@ private func ringColour(for tint: StatusTint) -> NSColor {
 
 /// The state's symbol, centred in a square with room for a ring round it. It is a template
 /// image, so macOS colours it for the menu bar exactly as it does the word beside it.
+/// The picture is `ringGap` wider than it is tall: the symbol and its ring take the square on
+/// the left, and the rest is the space before the word. Setting the gap here, and not with a
+/// space character, keeps it the same whatever typeface the word is in.
+private let ringGap: CGFloat = 4
+
 private func glyphImage(symbol: String, side: CGFloat) -> NSImage {
-    let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+    let image = NSImage(size: NSSize(width: side + ringGap, height: side), flipped: false) { rect in
         // Outline symbols sit better inside a ring than filled ones.
         let name = symbol.hasSuffix(".fill") ? String(symbol.dropLast(5)) : symbol
         let config = NSImage.SymbolConfiguration(pointSize: side * 0.5, weight: .semibold)
@@ -35,7 +40,7 @@ private func glyphImage(symbol: String, side: CGFloat) -> NSImage {
             .withSymbolConfiguration(config) {
             let size = glyph.size
             glyph.draw(in: NSRect(
-                x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
+                x: rect.minX + side / 2 - size.width / 2, y: rect.midY - size.height / 2,
                 width: size.width, height: size.height))
         }
         return true
@@ -326,7 +331,10 @@ final class GuardController: NSObject {
     private func placeRing() {
         guard let button = statusItem?.button, let cell = button.cell as? NSButtonCell,
               let ring = ringLayer else { return }
-        let around = cell.imageRect(forBounds: button.bounds).insetBy(dx: 0.75, dy: 0.75)
+        // The ring goes round the square at the left of the picture, not the gap after it.
+        let picture = cell.imageRect(forBounds: button.bounds)
+        let around = NSRect(x: picture.minX, y: picture.minY, width: picture.height, height: picture.height)
+            .insetBy(dx: 0.75, dy: 0.75)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         ring.frame = button.bounds
@@ -351,7 +359,7 @@ final class GuardController: NSObject {
             // Spaced capitals in the system's monospaced face, like the read-outs other
             // menu-bar tools use. A plain semibold word looked heavy and generic beside them.
             button.attributedTitle = NSAttributedString(
-                string: " \(state.menuWord.uppercased())",
+                string: state.menuWord.uppercased(),
                 attributes: [
                     .font: NSFont.monospacedSystemFont(ofSize: 12.5, weight: .semibold),
                     .kern: 1.1,
