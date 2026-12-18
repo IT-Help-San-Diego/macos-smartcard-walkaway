@@ -141,7 +141,8 @@ The flow test cannot see whether the real `ykman` still prints anything after it
 - With `ithelp-smartcard-guard` switched off in Login Items: the Settings row read "Not running in background" and the shield was gone from the menu bar within seconds, before any log-out. After logging out and in, `--status` said `AGENT_NOT_RUNNING`, `installed: true`, exit 3.
 - **The switched-off state was not visible to launchd's list:** the same output said `startup_switch: on`. So on macOS 27.3 this switch is the Background Task Management kind that `launchctl print-disabled` does not show. The field has been renamed `launchd_disabled` so it cannot be read as "the Login Items switch is on", and the not-running message now puts Login Items first.
 - Switched back on: the row read "Running in background" and the shield returned within seconds, before any log-out. After the next login, `ARMED`.
-- One run of each. No command was found that reads the switch's real state; `sfltool dumpbtm` has not been tried here.
+- One run of each.
+- `sfltool dumpbtm`, run as the ordinary user with the switch on, listed the guard with `Disposition: [enabled, allowed, not notified]` and asked for no password. `--status` and Check Setup now read that line (`login_item` in the output). The reader is unit-tested against that real output. **The switched-off spelling (`[disabled, ...]`) is taken from other people's reports and has not been captured on this Mac**, so "SWITCHED OFF in Login Items" is unconfirmed until it has. Anything the reader does not recognise is reported as `unknown`, and the message falls back to "most likely switched off, check Login Items".
 
 ## 4. Not yet run by anyone
 

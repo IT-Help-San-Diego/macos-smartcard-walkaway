@@ -20,6 +20,7 @@ func runStatusCLI(asJSON: Bool) -> Never {
     }
     let installed = guardIsInstalled(home: home)
     let startup = guardStartupSwitch(uid: uid)
+    let loginItem = guardLoginItemSwitch(uid: uid)
 
     let saved = StateFile.read(home: home)
     let running = saved.map { processIsGuard(pid: $0.pid) } ?? false
@@ -42,8 +43,10 @@ func runStatusCLI(asJSON: Bool) -> Never {
         let notLocking = "Pulling the key will NOT lock this Mac."
         if !installed {
             summary = "The walk-away guard is not installed for \(user). \(notLocking) To install it, run scripts/install.sh."
+        } else if loginItem == .off {
+            summary = "The walk-away guard is installed for \(user) but is SWITCHED OFF in Login Items, so macOS will not run it. \(notLocking) To turn it back on: open \(loginItemsWhere) and switch 'ithelp-smartcard-guard' on. It starts again at once."
         } else if startup == .off {
-            summary = "The walk-away guard is installed for \(user) but has been SWITCHED OFF, so macOS did not start it. \(notLocking) To turn it back on: open \(loginItemsWhere), switch 'ithelp-smartcard-guard' on, then log out and back in."
+            summary = "The walk-away guard is installed for \(user) but has been SWITCHED OFF, so macOS did not start it. \(notLocking) To turn it back on, run scripts/install.sh again."
         } else {
             // Seen on macOS 27.3: switching the item off in Login Items stops the guard at once
             // and keeps it from starting, while launchd still lists it as enabled. So this is
@@ -65,6 +68,8 @@ func runStatusCLI(asJSON: Bool) -> Never {
         "installed": installed,
         // What launchd says, and only that. "no" does NOT mean the Login Items switch is on.
         "launchd_disabled": startup.map { $0 == .off ? "yes" : "no" } ?? "unknown",
+        // The switch in System Settings > General > Login Items, as `sfltool dumpbtm` lists it.
+        "login_item": loginItem?.rawValue ?? "unknown",
     ]
     if let saved, running {
         payload["agent_version"] = saved.version
