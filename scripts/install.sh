@@ -105,6 +105,19 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     sleep 1
 done
 
+# As a step of provision-key.sh this is not the end, so it must not say DONE (a real
+# first run showed "DONE." at step 7 of 8). One line, and the caller carries on.
+if [[ "${WALKAWAY_NESTED:-0}" == "1" ]]; then
+    case "$STATE" in
+        AGENT_NOT_RUNNING|"")
+            note "PROBLEM: the guard was installed but is not running. See:  tail -n 20 '$LOG_PATH'"
+            exit 1 ;;
+        ARMED) note "The guard is running and already armed." ;;
+        *)     note "The guard is running. It arms once the key is paired, which is the next step." ;;
+    esac
+    exit 0
+fi
+
 echo ""
 case "$STATE" in
     ARMED)

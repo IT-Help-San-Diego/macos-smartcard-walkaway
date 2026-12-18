@@ -16,9 +16,19 @@ defaults delete "$LABEL" 2>/dev/null || true
 echo "Removed the walk-away guard. Pulling your key no longer locks this Mac."
 echo ""
 echo "Left in place on purpose (remove them yourself if you want them gone):"
-echo "  - Your key's pairing with this account. To remove ONLY this key's pairing:"
-echo "        sc_auth list -u \"\$(whoami)\"                       (shows each paired key's Hash)"
-echo "        sudo sc_auth unpair -u \"\$(whoami)\" -h <HASH>      (removes that one)"
+echo "  - Your key's pairing with this account. To remove ONLY one key's pairing:"
+HASHES="$(sc_auth list -u "$(whoami)" 2>/dev/null | awk '/Hash:/ {print $2}' || true)"
+if [[ -n "$HASHES" ]]; then
+    echo "    Your account has these smart cards paired. Copy the line for the one to remove:"
+    for HASH in $HASHES; do
+        echo "        sudo sc_auth unpair -u \"\$(whoami)\" -h $HASH"
+    done
+    echo "    (More than one line? Plug the key in and run 'sc_auth identities' to see which"
+    echo "     hash is this key's.)"
+else
+    echo "        sc_auth list -u \"\$(whoami)\"                       (shows each paired key's Hash)"
+    echo "        sudo sc_auth unpair -u \"\$(whoami)\" -h <HASH>      (removes that one)"
+fi
 echo "    Without -h, unpair removes EVERY smart card paired with your account."
 echo "    What sudo will ask for:"
 echo "      Key plugged in:  Enter PIN for 'Certificate For PIV Authentication (...)':"

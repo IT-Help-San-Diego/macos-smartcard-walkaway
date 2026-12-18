@@ -67,10 +67,10 @@ jobs:
       - name: Provisioning decisions, against stand-in tools
         run: ./scripts/test-provision-flow.sh
 
-      - name: Verify provision-key.sh refuses missing --serial
+      - name: Verify provision-key.sh stops when no key is found
         run: |
           if YKMAN=/usr/bin/true ./scripts/provision-key.sh >/dev/null 2>&1; then
-            echo "ERROR: provision-key.sh succeeded without --serial"
+            echo "ERROR: provision-key.sh carried on with no YubiKey found"
             exit 1
           fi
 

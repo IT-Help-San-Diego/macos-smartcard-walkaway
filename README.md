@@ -162,8 +162,12 @@ macOS local SmartCard login requires the **PIV (NIST SP 800-73)** applet over US
 ### Option B: Get a YubiKey Ready, Pair It, and Install
 
 ```bash
-./scripts/provision-key.sh --serial <YOUR_YUBIKEY_SERIAL>
+./scripts/provision-key.sh
 ```
+
+Plug in one YubiKey and run that. It finds the key, tells you in plain words what is already on its smart-card side, and, if anything is, asks whether to keep it, erase it, or stop. Nothing is changed until you answer.
+
+If you already know what you want, or have more than one key plugged in, say so up front:
 
 A YubiKey has several separate compartments. This script only ever touches the smart-card (PIV) one. Website passkeys and their PIN, authenticator codes, OpenPGP and OTP are never read, changed or erased.
 

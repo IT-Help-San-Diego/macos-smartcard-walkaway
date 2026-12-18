@@ -35,6 +35,7 @@ case "$*" in
     *"certificates export"*) [[ "${STUB_NO_CERT:-0}" == "1" ]] && exit 1; for last in "$@"; do :; done; cp "$STUB_CERT" "$last" ;;
     *"piv info"*) cat "$STUB/piv-info" ;;
     *" info"*) echo "Device type: YubiKey 5C NFC"; echo "Firmware version: ${STUB_FW:-5.7.1}" ;;
+    "list --serials") for n in ${STUB_SERIALS-11111111}; do echo "$n"; done ;;
     list*) echo "YubiKey 5C NFC (5.7.1) [OTP+FIDO+CCID] Serial: 11111111" ;;
 esac
 exit 0
@@ -86,6 +87,8 @@ echo "sudo $*" >> "$STUB/log"
 exit 0
 STUB
 for tool in osascript open sleep; do printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/bin/$tool"; done
+printf '#!/usr/bin/env bash\necho "launchctl $*" >> "$STUB/log"\n' > "$WORK/bin/launchctl"
+printf '#!/usr/bin/env bash\necho 501\n' > "$WORK/bin/id-stub"
 printf '#!/usr/bin/env bash\necho "pbcopy" >> "$STUB/log"\ncat > "$STUB/clipboard"\ncat "$STUB/clipboard" >> "$STUB/clipboard-history"\necho "" >> "$STUB/clipboard-history"\n' > "$WORK/bin/pbcopy"
 printf '#!/usr/bin/env bash\ncat "$STUB/clipboard" 2>/dev/null\n' > "$WORK/bin/pbpaste"
 chmod +x "$WORK/bin/"* "$WORK/scripts/"* "$WORK/home/.local/libexec/ithelp-smartcard-guard"
@@ -108,6 +111,7 @@ STALE_IDENTITIES=$'49EC746AF8181F22BD9CEB7BBEA646E94E098A80\tCertificate For PIV
 
 PIV_EMPTY=$'PIV version: 5.7.1\nPIN tries remaining: 3/3\nCHUID: No data available'
 PIV_BOTH=$'PIV version: 5.7.1\nPIN tries remaining: 3/3\nSlot 9A (AUTHENTICATION):\n  Subject DN: CN=Someone\nSlot 9D (KEY_MANAGEMENT):\n  Subject DN: CN=Someone'
+PIV_DATED=$'PIV version: 5.2.6\nSlot 9A (AUTHENTICATION):\n  Subject DN:       CN=Someone YubiKey 11111111\n  Issuer DN:        CN=Someone YubiKey 11111111\n  Not before:       2026-12-17T22:21:34+00:00\n  Not after:        2036-12-14T22:21:34+00:00\n\nSlot 9D (KEY_MANAGEMENT):\n  Subject DN:       CN=Someone YubiKey 11111111 key management\n  Not before:       2026-12-17T22:21:38+00:00'
 PIV_ONLY_9D=$'PIV version: 5.7.1\nSlot 9D (KEY_MANAGEMENT):\n  Subject DN: CN=Someone'
 PIV_DEFAULT_PIN=$'PIV version: 5.7.1\nWARNING: Using default PIN!\nSlot 9A (AUTHENTICATION):\n  Subject DN: CN=Someone\nSlot 9D (KEY_MANAGEMENT):\n  Subject DN: CN=Someone'
 
@@ -324,7 +328,67 @@ check "does not say try it now" bash -c "! grep -q 'Try it now' '$OUT'"
 check "does not say pulling the key locks" bash -c "! grep -q 'pull the key and the screen locks' '$OUT'"
 run paired-armed "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 11111111
 check "when the guard is armed, says try it now" says "Try it now"
-check "shows the armed state next to it" says "state: ARMED"
+check "shows the armed state next to it" says "Guard:          ARMED"
+
+echo "24. Guided start: no options at all, key found and described in plain words"
+run guided-empty "$PIV_EMPTY" $'11111111\n\n\n\n4\n'
+check "succeeds" exits 0
+check "finds the key without being told its serial" says "serial 11111111"
+check "says the smart card was never set up" says "never set up"
+check "does not call an empty key's set-up an erase" bash -c "! grep -q 'This will ERASE' '$OUT'"
+check "does not dump the key's internals" bash -c "! grep -q 'PIV version' '$OUT'"
+check "offers the detail on request" says "--verbose"
+check "reaches the closing card" says "YOU ARE SET UP"
+
+echo "25. Guided start: a key already in use gets the keep-or-erase question before anything changes"
+run guided-keep "$PIV_BOTH" $'1\nn\n\n'
+check "succeeds" exits 0
+check "says the smart card is already in use" says "ALREADY IN USE"
+check "asks the question in plain words" says "Which of these is true"
+check "names what the smart card holds" says "                CN=Someone"
+check "keeping erases nothing" not_logged "piv reset"
+check "keeping pairs the key" logged "sc_auth pairing_ui"
+check "says this script does not hold the recovery code" says "not set by this script"
+run guided-erase "$PIV_BOTH" $'2\n11111111\n\n\n\n4\n'
+check "choosing erase still needs the serial typed" logged "piv reset --force"
+check "says it will erase" says "This will ERASE"
+run guided-erase-wrongserial "$PIV_BOTH" $'2\n99999999\n'
+check "erase with the wrong serial typed changes nothing" not_logged "piv reset"
+run guided-stop "$PIV_BOTH" $'3\n'
+check "choosing stop changes nothing" not_logged "piv access\|piv reset\|pairing_ui"
+check "choosing stop explains how to tell" says "Not sure which applies"
+run guided-blank "$PIV_BOTH" ""
+check "no answer changes nothing" not_logged "piv access\|piv reset\|pairing_ui"
+
+run guided-dated "$PIV_DATED" $'3\n'
+check "shows each certificate with the day it was made" says "CN=Someone YubiKey 11111111  (made 2026-12-17)"
+check "shows the second certificate too" says "key management  (made 2026-12-17)"
+
+echo "26. Guided start with no key, or more than one"
+STUB_SERIALS="" run guided-none "$PIV_EMPTY" ""
+check "no key: says to plug one in" says "No YubiKey found"
+check "no key: exits with an error" nonzero
+STUB_SERIALS="11111111 22222222" run guided-two "$PIV_EMPTY" ""
+check "two keys: never guesses" says "More than one YubiKey"
+check "two keys: touches neither" not_logged "piv"
+
+echo "27. The run reads cleanly: no tool chatter, one closing card"
+run tidy "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 11111111
+check "restarts the guard after pairing so it arms at once" before "sc_auth pairing_ui" "launchctl kickstart"
+check "says the dialogs may not come in order" says "GO BY EACH DIALOG'S TITLE"
+check "names the recovery code and says PUK once in the step" says "Yubico calls it the PUK"
+check "try-it-now comes after the recovery code step" bash -c "[ \$(grep -n 'ONE THING LEFT' '$OUT' | cut -d: -f1) -lt \$(grep -n 'Try it now' '$OUT' | cut -d: -f1) ]"
+check "closing card says the code is not filed when it is not" says "Recovery code:  NOT FILED YET"
+check "closing card shows the guard's own state" says "Guard:          ARMED"
+check "closing card shows the status command with a short path" says "Check it any time:   ~/.local/libexec/ithelp-smartcard-guard --status"
+check "closing card says how to check and remove" says "Remove it:"
+run tidy-1p "$PIV_EMPTY" $'11111111\n\n\n\n1\ny\n' --serial 11111111
+check "says when 1Password's command-line tool is missing" says "is not installed or not signed in"
+check "closing card says filed when it is" says "Recovery code:  filed"
+STUB_PAIR_OK=0 run tidy-notpaired "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 11111111
+check "closing card never says set up when not paired" bash -c "! grep -q 'YOU ARE SET UP' '$OUT'"
+check "closing card says not finished" says "NOT FINISHED: NOT PAIRED"
+check "nested installer never says DONE" bash -c "sed -n '/WALKAWAY_NESTED:-0}\" == \"1\" \]\]; then/,/^fi/p' '$REPO/scripts/install.sh' > '$WORK/nested.txt'; test -s '$WORK/nested.txt' && ! grep -q 'DONE' '$WORK/nested.txt'"
 
 echo "22. Uninstall guidance removes one key's pairing, not all of them"
 check "shows how to unpair by hash" grep -q -- '-h <HASH>' "$REPO/scripts/uninstall.sh"

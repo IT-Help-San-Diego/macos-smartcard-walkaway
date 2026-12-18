@@ -55,7 +55,7 @@ L1b is the general form of "a stale retry cannot cancel a pending lock": no even
 - The macOS shell (`Sources/SmartCardGuard`) builds on the GitHub macOS runner with warnings treated as errors.
 - `--status` with no guard running exits `3` and prints `AGENT_NOT_RUNNING` (asserted in CI).
 - `provision-key.sh` refuses to run without `--serial` (asserted in CI).
-- `scripts/test-provision-flow.sh` runs `provision-key.sh` against stand-in versions of `ykman`, `sc_auth`, `security` and the guard and makes 123 checks over 23 situations: a key with certificates is left alone without a flag; `--use-existing-piv` erases nothing; erasing needs the serial typed; only PIV is ever reset; the recovery code is saved and read back before it is set on the key, and is never set if saving fails; AES192 or TDES by firmware; a pairing that never happens is reported as such; when macOS still shows the key's old certificates the smart-card service is restarted before pairing, and pairing is not attempted if that does not help. This checks the script's decisions. It does not show that the real tools accept the commands.
+- `scripts/test-provision-flow.sh` runs `provision-key.sh` against stand-in versions of `ykman`, `sc_auth`, `security` and the guard and makes 162 checks over 27 situations: a key with certificates is left alone without a flag; `--use-existing-piv` erases nothing; erasing needs the serial typed; only PIV is ever reset; the recovery code is saved and read back before it is set on the key, and is never set if saving fails; AES192 or TDES by firmware; a pairing that never happens is reported as such; when macOS still shows the key's old certificates the smart-card service is restarted before pairing, and pairing is not attempted if that does not help. This checks the script's decisions. It does not show that the real tools accept the commands.
 
 ## 3. Observed on one Mac only
 
@@ -116,6 +116,18 @@ The reviewer also pointed out that a clean run on a Mac with no other pairing ca
 - That session's log has two removals and two insertions with no threading warning (three of each in total since the fix).
 - `sc_auth identities` shows the new certificate names (`<user> YubiKey 14421404`, and `... key management`).
 - Screenshots of the run were read: the menu bar showed `Checking`, then `Unarmed` during pairing, and the welcome dialog appeared once armed. The dialog's icon was a generic folder; it is now a shield (compiled in CI, not yet seen on screen).
+
+**First-timer review of that clean run, and the owner's proposal for a guided start (same day).** Changed in response, covered by the flow test, **not yet run on the Mac**:
+
+- Run with no options, the script finds the key, says in plain words what is on its smart-card side, and where it is already in use asks keep, erase or stop before anything changes. No answer, or "stop", changes nothing. The flags still work.
+- The 40 lines of key internals are replaced by a short summary (`--verbose` shows the rest); `ykman`'s own messages during steps 1 to 4 are hidden, including its "default PIN 123456" notice.
+- The installer no longer prints "DONE" at step 7 of 8.
+- The pairing text says the dialogs can overlap or be skipped and to go by each title.
+- After pairing, the guard is restarted (`launchctl kickstart`) so it arms at once; the wait for `ARMED` remains as the backstop. Whether the restart works as intended on a real Mac is untested.
+- The run ends with one closing card: the key, how to unlock, where the recovery code is, the guard's state, then "try it now".
+- The script says when 1Password's command-line tool is missing, and `uninstall.sh` prints the unpair command with each paired hash filled in.
+
+The flow test cannot see whether the real `ykman` still prints anything after its standard output is hidden; its stand-in prints nothing either way.
 
 ## 4. Not yet run by anyone
 
