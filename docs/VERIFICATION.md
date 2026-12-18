@@ -212,6 +212,13 @@ In both cases the guard logged `ARMED ... (verified earlier in this session)`, s
 
 **Changed in response:** the wake request is now logged, and the guard looks again 2 s and 5 s later and asks again if the screen is still locked and the main display is still asleep. The menu-bar icon is drawn as tall as the bar allows, two-part symbols get a solid coloured body with a white mark, the word is larger, and the item is outlined in the state colour. None of this has been seen on a screen; the drawing and wake code compile only on macOS.
 
+**Seen on the Mac at `cc969fb` (screenshot and guard log read directly):**
+
+- The menu-bar item is a rounded green outline holding a solid green shield with a white lock and the word `Armed` in bold green. It is about as tall as the neighbouring apps' icons.
+- Two pull-and-re-plug tries. The key came back 7.3 s and 7.6 s after the lock was confirmed. Both times the log shows `Asked macOS to wake the display so the unlock prompt shows.`, and the owner reports the screens came back both times.
+- **Not shown:** the repeat of the wake request. Neither try logged "still dark", so the first request was enough, and neither gap was as short as the 4.9 s case that failed earlier. That failure has not been reproduced, so the fix for it is untested.
+- Only the armed state was seen. The amber, red and uncoloured states of the new drawing have not been seen on a screen.
+
 **A defect found by a failing CI run (`01c9e74`, 17 Dec 2026).** One installer check failed in CI after passing three times with the same code. The cause was in `install.sh`, not the test: `launchctl print-disabled ... | grep -q` under `set -o pipefail`. `grep -q` stops reading at the first match; if `launchctl` is still writing, it is killed, the pipeline counts as failed, and the installer reads that as "not disabled". So a guard disabled with `launchctl` could be missed, depending on timing. Fixed by collecting the output before searching it, in `install.sh` and in three places in `provision-key.sh` that had the same shape (two of them decide whether a key is paired). The test stand-in now prints a long list after the match; with that, the old form fails 13 checks on every run instead of occasionally. Not reproduced on a Mac. The failed run is left in the history.
 
 ## 4. Not yet run by anyone
