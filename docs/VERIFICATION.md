@@ -230,6 +230,13 @@ The owner reports the screens came back both times. So the first request was los
 
 **Added at the owner's request:** "Quit Walk-Away Guard…" in the menu. It asks first and says that pulling the key will not lock while the guard is quit. The start-up file now tells launchd to restart the guard after a failure but not after a clean exit (`KeepAlive` with `SuccessfulExit` false, per Apple's `launchd.plist` man page), so a quit lasts until the next login. `--status` reports a quit as such and gives the command to start it. The installer test checks the start-up file. The menu item, the dialog and what launchd does after the quit have not been run on a Mac.
 
+**Quit, run on the Mac at `a428c58` (status output pasted by the owner and two screenshots, read directly; the rest is the owner's statement):**
+
+- The guard was quit from its menu at 07:58:16 UTC. A screenshot two seconds later shows the menu bar without it.
+- `--status` then printed `state: AGENT_NOT_RUNNING`, "The walk-away guard was quit from its menu (2026-12-18T07:58:16Z). Pulling the key will NOT lock this Mac...", the `launchctl kickstart` command, `launchd_loaded: yes`, and exited 3.
+- The owner states the guard did not come back by itself, and came back when he ran the `launchctl kickstart` line. A screenshot 42 s after the quit shows the green `Armed` item again.
+- **Not shown:** the Quit dialog itself (no screenshot of it); how long a quit lasts beyond those 42 s; that the guard starts by itself at the next login after a quit. One run.
+
 **A defect found by a failing CI run (`01c9e74`, 17 Dec 2026).** One installer check failed in CI after passing three times with the same code. The cause was in `install.sh`, not the test: `launchctl print-disabled ... | grep -q` under `set -o pipefail`. `grep -q` stops reading at the first match; if `launchctl` is still writing, it is killed, the pipeline counts as failed, and the installer reads that as "not disabled". So a guard disabled with `launchctl` could be missed, depending on timing. Fixed by collecting the output before searching it, in `install.sh` and in three places in `provision-key.sh` that had the same shape (two of them decide whether a key is paired). The test stand-in now prints a long list after the match; with that, the old form fails 13 checks on every run instead of occasionally. Not reproduced on a Mac. The failed run is left in the history.
 
 ## 4. Not yet run by anyone
