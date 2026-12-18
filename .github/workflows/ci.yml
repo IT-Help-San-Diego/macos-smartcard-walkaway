@@ -76,7 +76,7 @@ jobs:
           "$BIN" --status --json | tee status.json || true
           grep -q '"installed" : false' status.json
           grep -Eq '"launchd_disabled" : "(yes|no|unknown)"' status.json
-          grep -Eq '"login_item" : "(on|off|not_overridden|unknown)"' status.json
+          grep -Eq '"login_item" : "(on|off|not_overridden|unknown|not_checked)"' status.json
           "$BIN" --status | sed -n '2p' | grep -q "is not installed"
 
       - name: Verify provision-key.sh stops when no key is found

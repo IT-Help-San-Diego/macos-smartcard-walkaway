@@ -381,7 +381,7 @@ final class GuardController: NSObject {
             Key not plugged in: it says Password. That is your Mac login password.
             Touch ID works either way. It never asks for your Apple Account password.
 
-            After a restart: the first login wants your Mac login password. Touch ID does not work until you have typed it once. If the key is plugged in and the box says PIN, that is your YubiKey PIN, and a wrong entry uses one of its three tries. The guard then starts by itself; look for this icon.
+            After a restart: with the key plugged in the login box says PIN, and wants your YubiKey PIN. A Mac password typed there uses one of the PIN's three tries. With the key out it says Password. Touch ID does not work for that first login; that is Apple's rule. The guard then starts by itself; look for this icon.
 
             You can always unlock with Touch ID or your Mac login password, with or without the key.
             """

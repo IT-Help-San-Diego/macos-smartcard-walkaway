@@ -190,7 +190,7 @@ func guardLoginItemSwitch(uid: uid_t) -> StartupSwitch? {
     do { try process.run() } catch { return nil }
     // If it wants something it cannot have (a password, say), do not hang the status command.
     let watchdog = DispatchWorkItem { if process.isRunning { process.terminate() } }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: watchdog)
+    DispatchQueue.global().asyncAfter(deadline: .now() + 3, execute: watchdog)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
     watchdog.cancel()

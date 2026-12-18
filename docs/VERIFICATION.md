@@ -137,7 +137,8 @@ The flow test cannot see whether the real `ykman` still prints anything after it
 
 **Restart and off-switch tests on the same Mac at `9e452bb` (terminal output and screenshots read directly):**
 
-- After a login the guard was running 3 s later and `ARMED` 1 s after that, twice (20:09 and 20:18 local). Whether the 20:09 login followed a full restart or a log-out, and what the login box asked for, was not recorded.
+- After a login the guard was running 3 s later and `ARMED` 1 s after that, twice (20:09 and 20:18 local). The owner reports one restart and three log-outs in all, with the key plugged in throughout.
+- **The owner reports that after the restart, and at every login, the box said PIN and took the YubiKey PIN**; he had "not seen password in a while". This project's first wording, "the first login wants your Mac login password", was wrong for a plugged-in key and has been corrected. Relayed by the owner; no screenshot of the login window exists. With the key out: not tried.
 - With `ithelp-smartcard-guard` switched off in Login Items: the Settings row read "Not running in background" and the shield was gone from the menu bar within seconds, before any log-out. After logging out and in, `--status` said `AGENT_NOT_RUNNING`, `installed: true`, exit 3.
 - **The switched-off state was not visible to launchd's list:** the same output said `startup_switch: on`. So on macOS 27.3 this switch is the Background Task Management kind that `launchctl print-disabled` does not show. The field has been renamed `launchd_disabled` so it cannot be read as "the Login Items switch is on", and the not-running message now puts Login Items first.
 - Switched back on: the row read "Running in background" and the shield returned within seconds, before any log-out. After the next login, `ARMED`.

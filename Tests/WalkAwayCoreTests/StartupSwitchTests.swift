@@ -50,7 +50,7 @@ final class StartupSwitchTests: XCTestCase {
     // MARK: - sfltool dumpbtm
 
     /// Copied from a real Mac (macOS 27.3) with the guard switched on, including the record
-    /// that followed it.
+    /// that followed it. Only the two file paths are shortened (they began with the user folder).
     private let realEnabled = """
 
      #6:
@@ -61,8 +61,8 @@ final class StartupSwitchTests: XCTestCase {
                     Flags: [ legacy ] (0x1)
               Disposition: [enabled, allowed, not notified] (0x3)
                Identifier: 8.tech.it-help.smartcard-guard
-                      URL: /Users/501/Library/LaunchAgents/tech.it-help.smartcard-guard.plist
-          Executable Path: /Users/501/.local/libexec/ithelp-smartcard-guard
+                      URL: ~/Library/LaunchAgents/tech.it-help.smartcard-guard.plist
+          Executable Path: ~/.local/libexec/ithelp-smartcard-guard
                Generation: 11
                  Last Use: 2026-12-17 20:23:47-08:00
         Parent Identifier: Unknown Developer

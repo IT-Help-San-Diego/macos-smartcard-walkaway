@@ -218,8 +218,8 @@ If pairing fails with **"RSA signature verification failed, no match" (OSStatus 
 
 ### After a restart
 
-1. **The first login wants your Mac login password.** Touch ID does not work until you have typed it once. That is Apple's rule ([If Touch ID isn't working on Mac](https://support.apple.com/102356)), not this guard's.
-2. **If the key is plugged in, the box may say PIN.** That is your YubiKey PIN. A Mac password typed into it uses one of the PIN's three tries. If unsure, unplug the key and the box goes back to Password. Whether the PIN is accepted at that first screen can depend on which card was used last ([Yubico, *macOS login: Advanced topics*](https://support.yubico.com/hc/en-us/articles/19506639966236-YubiKey-for-macOS-login-Advanced-topics)); the password always is.
+1. **Key plugged in: the login box says PIN.** That is your YubiKey PIN. On the Mac this was built on (Apple silicon, macOS 27.3, FileVault on) the PIN was accepted at the first login after every restart. A Mac password typed into a PIN box uses one of the PIN's three tries. Yubico notes that which card is accepted at that first screen can depend on which was used last ([*macOS login: Advanced topics*](https://support.yubico.com/hc/en-us/articles/19506639966236-YubiKey-for-macOS-login-Advanced-topics)); if the PIN is ever refused there, unplug the key and use your password.
+2. **Key not plugged in: the box says Password.** That is your Mac login password. Touch ID does not work for the first login after a restart; that is Apple's rule ([If Touch ID isn't working on Mac](https://support.apple.com/102356)), not this guard's.
 3. **The guard starts by itself** a few seconds after your desktop appears. It is registered to start at every login and to be restarted if it ever quits. It does not run at the login window; there is no session to protect yet.
 4. **No shield in the menu bar?** Run `~/.local/libexec/ithelp-smartcard-guard --status`. It says whether the guard is installed, running, or has been switched off.
 

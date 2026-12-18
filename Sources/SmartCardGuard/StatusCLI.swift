@@ -20,10 +20,12 @@ func runStatusCLI(asJSON: Bool) -> Never {
     }
     let installed = guardIsInstalled(home: home)
     let startup = guardStartupSwitch(uid: uid)
-    let loginItem = guardLoginItemSwitch(uid: uid)
 
     let saved = StateFile.read(home: home)
     let running = saved.map { processIsGuard(pid: $0.pid) } ?? false
+    // Only asked when the guard is not running: a running guard was plainly allowed to start,
+    // and sfltool can take seconds (on a CI machine it never answered at all).
+    let loginItem = running ? nil : guardLoginItemSwitch(uid: uid)
 
     let state: String
     let summary: String
@@ -69,7 +71,7 @@ func runStatusCLI(asJSON: Bool) -> Never {
         // What launchd says, and only that. "no" does NOT mean the Login Items switch is on.
         "launchd_disabled": startup.map { $0 == .off ? "yes" : "no" } ?? "unknown",
         // The switch in System Settings > General > Login Items, as `sfltool dumpbtm` lists it.
-        "login_item": loginItem?.rawValue ?? "unknown",
+        "login_item": running ? "not_checked" : (loginItem?.rawValue ?? "unknown"),
     ]
     if let saved, running {
         payload["agent_version"] = saved.version
