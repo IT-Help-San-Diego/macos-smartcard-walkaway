@@ -55,4 +55,4 @@ appearing clean.
 
 ## Supported versions
 
-There are no tagged releases yet. Fixes go to `main`.
+The latest signed tag is the supported version (`v0.3.0` is the first). Fixes go to `main` and into the next tag; older tags are not patched.

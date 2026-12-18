@@ -249,6 +249,25 @@ The owner reports the screens came back both times. So the first request was los
 - **Fourth look, at `e596aa1` (screenshot read directly):** the word sits closer and the ring is still centred on the shield. The owner asked for a little closer still. The gap built into the picture went from 4 points to 1.5; the button adds its own small space on top. Not yet seen.
 - **Fifth look, at `2b3cb46` (two screenshots read directly):** armed shows a green ring, a white shield and `ARMED` as one item; the owner's word for it was "good". With the key out it shows a grey ring, an open lock and `NO KEY`. Two flaws in the no-key state: the lock sat a little right of centre in its ring, and the space in `NO KEY` was as wide as a letter, which the owner called "a little weird". Changed: the lock is nudged left and spaces are pulled in. Not yet seen. The amber and red states have still not been seen in this design.
 
+## 3e. Third independent review, of the `v0.3.0` tag (18 Dec 2026)
+
+The second agent (Hermes, on a local model, run by the owner on the same Mac) reviewed tag `v0.3.0` against a written brief. Its report is relayed. It says it changed no state. Its test runs, link checks, `openssl` checks and its pipe experiments were not re-run by the author of this branch.
+
+Six findings, none in the lock logic. Each was checked against the code by reading the lines named. All six were confirmed, with one correction to the reviewer's account.
+
+1. **README said the guard is "restarted if it ever quits".** Wrong since 0.3.0: a quit from the menu is a clean exit and stays quit. The next point in the same list said so correctly. Fixed: "restarted if it ever crashes or is killed".
+2. **`SECURITY.md` said there were no tagged releases.** Stale once `v0.3.0` was pushed. Fixed.
+3. **A guard quit from its menu came back without a word when set-up was run again.** Confirmed, with a correction: the reviewer put this in `restart_guard_if_running` in `provision-key.sh`, but by the time that runs, the installer (always run first by that script) has already restarted the guard. The silent restart was in `install.sh`. Fixed there: if the installed guard reports that it was quit from its menu, the installer says so and says installing starts it again.
+4. **"Nothing was changed" after the earlier copy would not stop.** The stop request had already been sent, so the claim was too strong. Reworded.
+5. **"Is installed, but macOS is not running it" on a Mac where it is not installed.** Reached when a `launchctl disable` entry outlives an uninstall. Reworded for that case.
+6. **The older start-up command is not expected to run on supported macOS versions.** An observation. A comment now says so.
+
+Also acted on: `--status` now reports a `launchctl disable` ahead of a quit when both apply, because the start command it gives for a quit may be refused for a disabled job (not tested). The README's line on amber now includes a lock under way.
+
+Relayed and not acted on: on a Lean toolchain newer than the pinned 4.33.0, the model prints deprecation warnings (the reviewer counted 59 on 4.37.1). At the pin it prints nothing. The model declares more theorems than the 17 whose axioms CI audits; 17 is the audited set, not the total.
+
+Checks after these fixes: 43 Swift tests; `test-install-flow.sh` 66 checks over 15 situations; `test-provision-flow.sh` 174 checks over 28 situations. Not run on a Mac.
+
 ## 4. Not yet run by anyone
 
 Each line is a claim the code makes that no test or person has confirmed. Cheapest test first.

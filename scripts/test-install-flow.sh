@@ -73,6 +73,10 @@ run() { # run <name>   (extra environment comes from the caller)
         mkdir -p "$STUB/home/Library/LaunchAgents" "$STUB/home/.local/libexec"
         echo "old plist" > "$STUB/home/Library/LaunchAgents/tech.it-help.smartcard-guard.plist"
         echo "old copy" > "$STUB/home/.local/libexec/ithelp-smartcard-guard"
+        if [[ -n "${STUB_QUIT:-}" ]]; then
+            printf '#!/usr/bin/env bash\necho "state: AGENT_NOT_RUNNING"; echo "The walk-away guard was quit from its menu (2026-12-18T07:58:16Z)."; exit 3\n' > "$STUB/home/.local/libexec/ithelp-smartcard-guard"
+            chmod +x "$STUB/home/.local/libexec/ithelp-smartcard-guard"
+        fi
         [[ -n "${STUB_PRELOADED:-}" ]] && { : > "$STUB/loaded"; : > "$STUB/running"; }
         [[ -n "${STUB_RETURNS_AFTER:-}" ]] && seq 1 "$STUB_RETURNS_AFTER" > "$STUB/returns"
     fi
@@ -178,7 +182,22 @@ check "does not replace the installed program" grep -q "old copy" "$STUB/home/.l
 check "never asks macOS to start the new one" not_logged "launchctl bootstrap\\|launchctl load"
 check "never claims it is done" bash -c "! grep -q 'DONE' '$OUT'"
 
-echo "13. Nothing in any run asked for administrator rights"
+echo "13. Quit from its menu earlier: installing says it is starting it again"
+STUB_PREINSTALLED=1 STUB_PRELOADED=1 STUB_QUIT=1 run afterquit
+check "succeeds" test "$CODE" -eq 0
+check "says it was quit and is being started" says "quit from its menu earlier. Installing starts it again"
+check "ends armed" says "DONE. The guard is running and ARMED"
+STUB_PREINSTALLED=1 STUB_PRELOADED=1 run notquit
+check "an ordinary update says nothing about a quit" bash -c "! grep -q 'quit from its menu' '$OUT'"
+
+echo "14. Never installed, but a 'disabled' entry is left over in launchd"
+STUB_DISABLED=1 run staledisabled
+check "exits with an error" test "$CODE" -ne 0
+check "does not claim it is installed" bash -c "! grep -q 'is installed, but' '$OUT'"
+check "says the entry is left over" says "from an earlier install"
+check "gives the command to enable it" says "launchctl enable gui/"
+
+echo "15. Nothing in any run asked for administrator rights"
 check "sfltool was never run" bash -c "! grep -rq '^sfltool' '$WORK'/run-*/log"
 check "the scripts and the guard do not mention running it" bash -c "! grep -rn 'sfltool' '$REPO/scripts/install.sh' '$REPO/scripts/provision-key.sh' '$REPO/scripts/uninstall.sh' '$REPO/Sources/SmartCardGuard' | grep -v '^.*//' "
 

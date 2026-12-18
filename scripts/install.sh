@@ -74,9 +74,14 @@ stop_if_disabled_with_launchctl() {
     if guard_is_loaded; then
         echo "The walk-away guard was disabled with launchctl. It is still running for now, but"
         echo "macOS will not start it the next time you log in."
-    else
+    elif [[ -e "$PLIST_PATH" ]]; then
         echo "The walk-away guard is installed, but macOS is not running it."
         echo "It was disabled with launchctl."
+    else
+        # Not installed, yet launchd still holds a "disabled" entry: one left by an earlier
+        # install, since uninstalling does not clear it. (Wording fault found in review.)
+        echo "The walk-away guard is not installed, but launchd still has it marked as disabled"
+        echo "from an earlier install. While that entry is there, macOS will not start it."
     fi
     echo "This installer will not undo that. If you want it back, run this, then install.sh again:"
     echo "  launchctl enable $DOMAIN/$LABEL"
@@ -110,6 +115,17 @@ if [[ -e "$PLIST_PATH" ]] && ! guard_is_loaded; then
     echo "It is running again. Carrying on."
 fi
 
+# Installing starts the guard. If the person quit it from its menu, say so, so that it does
+# not come back without a word. (Found in review: a quit guard is still loaded in launchd, so
+# nothing above stops, and it used to be restarted silently.)
+if [[ -x "$BIN_PATH" ]]; then
+    EARLIER_STATUS="$("$BIN_PATH" --status 2>/dev/null || true)"
+    if grep -q "quit from its menu" <<<"$EARLIER_STATUS"; then
+        echo ""
+        echo "The walk-away guard was quit from its menu earlier. Installing starts it again."
+    fi
+fi
+
 step 1 "Building the guard on this Mac (about a minute the first time)..."
 if ! command -v swift >/dev/null 2>&1; then
     note "The Swift compiler is missing. Run this, wait for it to finish, then run install.sh again:"
@@ -138,8 +154,9 @@ done
 # running, and the last step would then read its status and report the NEW one as working
 # (found in review, by reading; not seen on a Mac).
 if guard_is_loaded; then
+    # No "nothing was changed" here: the request to stop it has already been sent.
     note "STOPPED: the earlier copy of the guard did not stop, so the new one was not installed."
-    note "The earlier copy is still running, and nothing was changed."
+    note "The earlier copy is still running."
     note "Run install.sh again. If it stops here again, log out, log back in, and run it once more."
     exit 1
 fi
@@ -202,6 +219,8 @@ for _ in 1 2 3; do
 done
 if [[ "$STARTED" -ne 1 ]]; then
     note "macOS did not accept the start-up request the current way (${START_ERROR:-no reason given})."
+    # A legacy path: on the macOS versions this package supports, bootstrap is the supported
+    # command and this is not expected to run. Kept in case bootstrap is refused.
     # No -w here: -w marks the job enabled, which would undo a 'launchctl disable'.
     if guard_is_switched_off; then
         note "STOPPED: the guard is disabled with launchctl, and this installer will not undo that."
