@@ -174,6 +174,10 @@ All four findings were checked against the code by reading the lines named, and 
 
 Checks after the fixes: 37 Swift tests pass; `test-install-flow.sh` 57 checks over 13 situations; `test-provision-flow.sh` 174 checks over 28 situations. The new checks were run against the scripts as they stood at `e17a654` and failed there (17 installer checks, 2 provisioning checks), and putting `-w` back alone fails one.
 
+**Run on the Mac at `7a29eee` (the owner's report; no terminal output was sent):** `git pull` and `./scripts/install.sh` with the key plugged in ended `ARMED`. That is the ordinary-update path only. None of the four fixed situations was exercised.
+
+**About the test set-up (the owner's statement):** the key is not plugged into the Mac directly. It goes through an OWC dock and a long USB-C extension cable, and has done throughout. Every lock time in this document was therefore measured through that path. No run has been made with the key directly in the Mac, or through a KVM switch.
+
 **Not established:** any of these four on real hardware; whether a disabled job really refuses `bootstrap` on macOS 27.3; what `kickstart -k` does to a disabled, loaded job (the reviewer's open item).
 
 ## 4. Not yet run by anyone
