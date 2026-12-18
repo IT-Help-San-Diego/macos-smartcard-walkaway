@@ -154,6 +154,8 @@ func screenLockDelayDescription() -> String? {
 
 let guardLaunchLabel = "tech.it-help.smartcard-guard"
 let loginItemsWhere = "System Settings > General > Login Items & Extensions"
+/// People look in the wrong place: the guard is not in the short list at the top of that page.
+let loginItemsHint = "It is not in the short 'Open at Login' list at the top of that page: scroll down to the long list of background items."
 
 /// Whether the per-user start-up file for the guard exists in `home`.
 func guardIsInstalled(home: String) -> Bool {

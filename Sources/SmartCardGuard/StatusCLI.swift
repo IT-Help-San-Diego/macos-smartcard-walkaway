@@ -49,7 +49,7 @@ func runStatusCLI(asJSON: Bool) -> Never {
             // Seen on macOS 27.3: switching the item off in Login Items stops the guard at once
             // and keeps it from starting, while launchd still lists it as enabled. So this is
             // the likeliest cause, and it goes first.
-            summary = "The walk-away guard is installed for \(user) but is not running. \(notLocking) Most likely it has been switched off: open \(loginItemsWhere) and switch 'ithelp-smartcard-guard' on. It starts again at once. (macOS does not tell this tool when that switch is off, so this is the first thing to check, not a certainty.) If the switch is already on, log out and back in."
+            summary = "The walk-away guard is installed for \(user) but is not running. \(notLocking) Most likely it has been switched off: open \(loginItemsWhere) and switch 'ithelp-smartcard-guard' on. \(loginItemsHint) It starts again at once. (macOS does not tell this tool when that switch is off, so this is the first thing to check, not a certainty.) If the switch is already on, log out and back in."
         }
         exitCode = 3
     }

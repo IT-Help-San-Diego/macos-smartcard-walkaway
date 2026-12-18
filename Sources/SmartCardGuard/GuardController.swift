@@ -452,7 +452,7 @@ final class GuardController: NSObject {
         // Only the "off" case is reported. "On" would claim more than this tool can know:
         // macOS has a second switch, in Login Items, that it does not let this tool read.
         if guardStartupSwitch(uid: getuid()) == .off {
-            lines.append("\(bad) The guard has been switched off for start-up, so it will NOT start the next time you log in or restart. Turn 'ithelp-smartcard-guard' back on in \(loginItemsWhere).")
+            lines.append("\(bad) The guard has been switched off for start-up, so it will NOT start the next time you log in or restart. Turn 'ithelp-smartcard-guard' back on in \(loginItemsWhere). \(loginItemsHint)")
         }
 
         if isEnforceSmartCardEnabled() {

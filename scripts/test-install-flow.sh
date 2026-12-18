@@ -120,6 +120,7 @@ check "exits with an error" test "$CODE" -ne 0
 check "says macOS is not running it" says "installed, but macOS is not running it"
 check "points at Login Items" says "Login Items & Extensions"
 check "says it will not get round the switch" says "will not get round that switch"
+check "says where on the page to look" says "NOT in the short 'Open at Login' list"
 check "never asks macOS to start the guard" not_logged "launchctl bootstrap\\|launchctl load\\|launchctl enable\\|launchctl kickstart"
 check "does not replace the installed program" grep -q "old copy" "$STUB/home/.local/libexec/ithelp-smartcard-guard"
 check "says nothing was changed" says "nothing was changed"

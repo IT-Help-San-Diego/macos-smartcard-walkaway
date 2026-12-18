@@ -18,6 +18,12 @@ PLIST_PATH="$PLIST_DIR/${LABEL}.plist"
 LOG_PATH="$HOME/Library/Logs/ithelp-smartcard-guard.log"
 DOMAIN="gui/$(id -u)"
 LOGIN_ITEMS="System Settings > General > Login Items & Extensions"
+# People look in the wrong place: the short list at the top of that page is "Open at Login",
+# and the guard is not in it.
+login_items_hint() {
+    echo "  Where to look: it is NOT in the short 'Open at Login' list at the top of that page."
+    echo "  Scroll down to the long list of background items and find 'ithelp-smartcard-guard'."
+}
 
 # True if launchd currently has the guard loaded in this login session.
 guard_is_loaded() { launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; }
@@ -62,6 +68,7 @@ if [[ -e "$PLIST_PATH" ]] && ! guard_is_loaded; then
     fi
     echo "The usual reason: 'ithelp-smartcard-guard' is switched OFF in"
     echo "  $LOGIN_ITEMS"
+    login_items_hint
     echo "This installer will not get round that switch. It is yours."
     echo ""
     echo "If you want the guard: switch it ON there now. It starts within a few seconds and"
@@ -164,6 +171,7 @@ fi
 note "macOS may show a 'Background Items Added' notice. That is this guard: leave it on."
 note "If you ever switch 'ithelp-smartcard-guard' off in $LOGIN_ITEMS,"
 note "the guard stops at once, stops starting at login, and pulling your key stops locking this Mac."
+note "(It is in the long list lower down that page, not in 'Open at Login' at the top.)"
 
 step 5 "Asking the running guard how it is doing..."
 STATE="AGENT_NOT_RUNNING"
@@ -209,6 +217,7 @@ case "$STATE" in
         echo "PROBLEM: the guard was installed but is not running. Pulling your key will NOT lock."
         echo "The usual reason: 'ithelp-smartcard-guard' is switched off in"
         echo "  $LOGIN_ITEMS"
+        login_items_hint
         echo "Switch it on there and the guard starts at once. Only you can flip that switch; this"
         echo "script will not do it for you. The log may say more:  tail -n 20 '$LOG_PATH'"
         exit 1

@@ -145,6 +145,34 @@ question is: **is the fix complete, and is there a sibling bug of the same kind?
   `launchctl print gui/$(id -u)/tech.it-help.smartcard-guard | head -40`,
   `log show --last 3h --predicate 'subsystem == "com.apple.backgroundtaskmanagement"' --style compact | grep -i smartcard-guard | tail -40`.
 
+### 4a. Context the owner wants the reviewer to have
+
+- **No Apple Developer account, by necessity.** The owner cannot justify the cost and
+  paperwork. So the guard is built from source on the user's Mac and ad-hoc signed. It has no
+  Developer ID, no notarization and no app bundle, and macOS shows it in Login Items as a raw
+  file name with a generic icon. The project's answer to "why should I trust this" is the open
+  source, the build-from-source install, and the verification record, not a signature. Judge
+  whether the documents say that plainly, and whether anything in the product pretends
+  otherwise.
+- **The ethical line the owner wants held:** the user owns their machine. Never get round a
+  user's setting, never ask for rights the task does not need, never hide what the tool
+  cannot see. The model he has in mind is the Objective-See Foundation's tools (LuLu,
+  BlockBlock, Do Not Disturb): free, open source, on the user's side, and candid about
+  macOS's own weaknesses. Patrick Wardle's DEF CON 31 talk "Demystifying (& Bypassing) macOS's
+  Background Task Management" covers the mechanism behind the Login Items switch. Reading it
+  is worthwhile background for section 4. **Report any place where this project falls short
+  of that line**, even if nothing is technically broken.
+- **Where the Login Items entry is.** In System Settings > General > Login Items &
+  Extensions, the guard is NOT in the short "Open at Login" list at the top. It is in the long
+  list of background items further down. First-time users look in the top list and conclude
+  it is missing. Check that every message that sends a user to that page says so.
+- **Two things raised for later, not built yet.** (1) KVM switches: a YubiKey plugged into a
+  KVM disappears from the Mac when the user switches to another computer, which the guard
+  reads as "key pulled" and locks. Is that right, wrong, or something to make a choice?
+  (2) Agents and MCP: `--status --json` exists. A read-only status tool for an agent is
+  reasonable. Anything that lets an agent lock, unlock, or reach a secret is not. If you see a
+  risk in either idea, say so now.
+
 ## 5. Where else to attack, in priority order
 
 ### 5.1 `scripts/provision-key.sh` (most new code, least real-hardware time)
