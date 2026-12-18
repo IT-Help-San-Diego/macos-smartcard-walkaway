@@ -55,7 +55,7 @@ L1b is the general form of "a stale retry cannot cancel a pending lock": no even
 - The macOS shell (`Sources/SmartCardGuard`) builds on the GitHub macOS runner with warnings treated as errors.
 - `--status` with no guard running exits `3` and prints `AGENT_NOT_RUNNING` (asserted in CI).
 - `provision-key.sh` refuses to run without `--serial` (asserted in CI).
-- `scripts/test-provision-flow.sh` runs `provision-key.sh` against stand-in versions of `ykman`, `sc_auth`, `security` and the guard and makes 94 checks over 16 situations: a key with certificates is left alone without a flag; `--use-existing-piv` erases nothing; erasing needs the serial typed; only PIV is ever reset; the recovery code is saved and read back before it is set on the key, and is never set if saving fails; AES192 or TDES by firmware; a pairing that never happens is reported as such; when macOS still shows the key's old certificates the smart-card service is restarted before pairing, and pairing is not attempted if that does not help. This checks the script's decisions. It does not show that the real tools accept the commands.
+- `scripts/test-provision-flow.sh` runs `provision-key.sh` against stand-in versions of `ykman`, `sc_auth`, `security` and the guard and makes 112 checks over 22 situations: a key with certificates is left alone without a flag; `--use-existing-piv` erases nothing; erasing needs the serial typed; only PIV is ever reset; the recovery code is saved and read back before it is set on the key, and is never set if saving fails; AES192 or TDES by firmware; a pairing that never happens is reported as such; when macOS still shows the key's old certificates the smart-card service is restarted before pairing, and pairing is not attempted if that does not help. This checks the script's decisions. It does not show that the real tools accept the commands.
 
 ## 3. Observed on one Mac only
 
@@ -87,6 +87,21 @@ Apple M4 Max, macOS 27.3, YubiKey 5Ci firmware 5.2.6, password-started session:
 Added afterwards (same day) and likewise **not yet run on the Mac** unless listed above: saving the recovery code to the keychain through `security -i` (standard input) instead of a command-line argument, with a fallback that says so; filing in 1Password through `op item create -` with a read-back; and the guard's `--copy-secret` option. The flow test checks, against stand-ins, that the code never appears in the arguments of `security` or `op`. CI checks on a real macOS runner that `--copy-secret` puts text on the clipboard. Nothing checks that clipboard-history apps or Universal Clipboard actually skip it, or that the real `security -i` and the real `op` accept what the script sends. The `ykman` step still takes the code as an argument; see [`THREAT-MODEL.md`](THREAT-MODEL.md).
 
 Fixed in response, and covered by the flow test but **not yet re-run on the Mac**: the unplug/replug step with a check that macOS sees the new certificate, the service restart when it does not, the dialog-by-dialog walkthrough, discarding typed-ahead input before each question, and a single yes/no for filing the recovery code.
+
+## 3a. Independent review of this branch (17 Dec 2026)
+
+A second agent (Hermes, run by the owner on the same Mac) was asked to attack the branch at `dc47b00`. Its report is relayed here; the author of this branch did not re-run its hardware checks.
+
+**Two defects found, both fixed afterwards:**
+
+- **Pairing success was counted, not matched.** `provision-key.sh` decided "paired" by whether the number of pairings on the account went up, and where another smart card was already paired it could say "you are done" without this key being paired at all. It now looks for this key's own identity hash among the account's pairings, says so when the key is already paired, and reports "cannot confirm" when it cannot work the identity out. Five flow-test situations cover it; putting the old counting logic back fails three checks.
+- **Uninstall guidance removed every pairing.** `uninstall.sh` suggested `sc_auth unpair -u <user>`, which per `sc_auth help` un-pairs all of the user's smart cards. It now shows how to remove one by hash and says what the unscoped form does.
+
+**Reported by the reviewer as checked on the real Mac (relayed, not re-run here):** `security -i` accepts the keychain save on standard input and the code reads back; the identity hash this script computes (SHA-1 of the PKCS#1 RSA public key) is identical to what `sc_auth` shows for the live key, with both the system LibreSSL and Homebrew OpenSSL; `--copy-secret` puts the text on the clipboard with the concealed marker; no other off-main-thread handlers were found; the headline test numbers in this document reproduce.
+
+**Reported as not checked:** the 1Password route (`op` not installed), whether clipboard-history apps honour the marker, a firmware 5.4+ key, and a full wipe and re-pair with the fixed script.
+
+The reviewer also pointed out that a clean run on a Mac with no other pairing cannot exercise the first defect, so that fix rests on the flow test alone.
 
 ## 4. Not yet run by anyone
 

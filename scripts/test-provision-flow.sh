@@ -31,6 +31,7 @@ cat > "$WORK/bin/ykman" <<'STUB'
 echo "ykman $*" >> "$STUB/log"
 case "$*" in
     *"keys generate"*) for last in "$@"; do :; done; cp "$STUB_PUBKEY" "$last" ;;
+    *"certificates export"*) [[ "${STUB_NO_CERT:-0}" == "1" ]] && exit 1; for last in "$@"; do :; done; cp "$STUB_CERT" "$last" ;;
     *"piv info"*) cat "$STUB/piv-info" ;;
     *" info"*) echo "Device type: YubiKey 5C NFC"; echo "Firmware version: ${STUB_FW:-5.7.1}" ;;
     list*) echo "YubiKey 5C NFC (5.7.1) [OTP+FIDO+CCID] Serial: 11111111" ;;
@@ -42,7 +43,7 @@ cat > "$WORK/bin/sc_auth" <<'STUB'
 case "$1" in
     identities) echo "SmartCard: com.apple.pivtoken:STUB"; echo "Unpaired identities:"; cat "$STUB/identities" 2>/dev/null ;;
     list) cat "$STUB/pairings" 2>/dev/null ;;
-    pairing_ui) echo "sc_auth pairing_ui" >> "$STUB/log"; [[ "${STUB_PAIR_OK:-1}" == "1" ]] && echo "Hash: NEWPAIRING" >> "$STUB/pairings" ;;
+    pairing_ui) echo "sc_auth pairing_ui" >> "$STUB/log"; [[ "${STUB_PAIR_OK:-1}" == "1" ]] && echo "Hash: ${STUB_PAIR_HASH:-$STUB_NEW_ID}" >> "$STUB/pairings" ;;
 esac
 exit 0
 STUB
@@ -92,6 +93,14 @@ chmod +x "$WORK/bin/"* "$WORK/scripts/"* "$WORK/home/.local/libexec/ithelp-smart
 export STUB_PUBKEY="$WORK/key.pub"
 openssl genrsa 2048 2>/dev/null | openssl rsa -pubout 2>/dev/null > "$STUB_PUBKEY"
 NEW_ID="$(openssl rsa -pubin -in "$STUB_PUBKEY" -RSAPublicKey_out -outform DER 2>/dev/null | openssl dgst -sha1 | awk '{print toupper($NF)}')"
+# A certificate for the same key, as `ykman piv certificates export` would write it.
+export STUB_CERT="$WORK/key.crt"
+openssl genrsa 2048 2>/dev/null > "$WORK/key.priv"
+openssl rsa -in "$WORK/key.priv" -pubout 2>/dev/null > "$STUB_PUBKEY"
+openssl req -new -x509 -key "$WORK/key.priv" -subj "/CN=Someone macOS Login" -days 2 2>/dev/null > "$STUB_CERT"
+NEW_ID="$(openssl rsa -pubin -in "$STUB_PUBKEY" -RSAPublicKey_out -outform DER 2>/dev/null | openssl dgst -sha1 | awk '{print toupper($NF)}')"
+export STUB_NEW_ID="$NEW_ID"
+OTHER_ID="0123456789ABCDEF0123456789ABCDEF01234567"
 export STUB_FRESH_IDENTITIES="$WORK/identities-fresh"
 printf '%s\tCertificate For PIV Authentication (Someone macOS Login)\n' "$NEW_ID" > "$STUB_FRESH_IDENTITIES"
 STALE_IDENTITIES=$'49EC746AF8181F22BD9CEB7BBEA646E94E098A80\tCertificate For PIV Authentication (old)'
@@ -106,6 +115,7 @@ run() {
     local name="$1" piv="$2" input="$3"; shift 3
     export STUB="$WORK/run-$name"
     mkdir -p "$STUB"; : > "$STUB/log"; : > "$STUB/pairings"
+    [[ -n "${STUB_SEED_PAIRINGS:-}" ]] && printf 'Hash: %s\n' "$STUB_SEED_PAIRINGS" > "$STUB/pairings"
     if [[ "${STUB_STALE:-0}" == "1" ]]; then printf '%s\n' "$STALE_IDENTITIES" > "$STUB/identities"; else cp "$STUB_FRESH_IDENTITIES" "$STUB/identities"; fi
     [[ -n "${STUB_SEED_KEYCHAIN:-}" ]] && printf '%s' "$STUB_SEED_KEYCHAIN" > "$STUB/keychain"
     printf '%s\n' "$piv" > "$STUB/piv-info"
@@ -269,6 +279,41 @@ check "succeeds" exits 0
 check "tells the person the code was briefly visible" says "visible to other programs"
 check "the saved code is 8 digits" grep -qE '^[0-9]{8}$' "$STUB/keychain"
 check "still saves before setting it on the key" before "security add-generic-password" "change-puk"
+
+echo "17. Another key is already paired and this one fails to pair: not reported as done"
+STUB_SEED_PAIRINGS="$OTHER_ID" STUB_PAIR_OK=0 run otherpaired-fail "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 11111111
+check "says it is not paired" says "NOT PAIRED YET"
+check "never says you are done" bash -c "! grep -qi 'you are done' '$OUT'"
+check "does not claim it is paired" bash -c "! grep -q '^Paired\.' '$OUT'"
+check "says the existing pairing is another key" says "None of them is this key"
+
+echo "18. macOS records a pairing for a different card: not counted as this key"
+STUB_PAIR_HASH="$OTHER_ID" run wrongcard "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 11111111
+check "says it is not paired" says "NOT PAIRED YET"
+check "says the new pairing is for a different card" says "for a different smart card"
+check "does not claim it is paired" bash -c "! grep -q '^Paired\.' '$OUT'"
+
+echo "19. Another key is already paired and this one pairs: judged by this key's identity"
+STUB_SEED_PAIRINGS="$OTHER_ID" run otherpaired-ok "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 11111111
+check "reports paired" says "Paired."
+check "this key's identity is in the account's pairings" grep -q "$NEW_ID" "$STUB/pairings"
+
+echo "20. This key is already paired: says so and opens no dialogs"
+STUB_SEED_PAIRINGS="$NEW_ID" run already "$PIV_BOTH" $'n\n' --serial 11111111 --use-existing-piv
+check "succeeds" exits 0
+check "says this key is already paired" says "This key is already paired with your account"
+check "shows the identity it matched" says "$NEW_ID"
+check "never opens the pairing dialog" not_logged "sc_auth pairing_ui"
+
+echo "21. Identity cannot be worked out: a new pairing is reported as unconfirmed, not as success"
+STUB_NO_CERT=1 run unknownid "$PIV_BOTH" $'n\n\n' --serial 11111111 --use-existing-piv
+check "says it cannot confirm the pairing is for this key" says "CANNOT CONFIRM"
+check "does not claim it is paired" bash -c "! grep -q '^Paired\.' '$OUT'"
+
+echo "22. Uninstall guidance removes one key's pairing, not all of them"
+check "shows how to unpair by hash" grep -q -- '-h <HASH>' "$REPO/scripts/uninstall.sh"
+check "warns that unpair without a hash removes every pairing" grep -q 'removes EVERY smart card' "$REPO/scripts/uninstall.sh"
+check "never offers the unscoped command" bash -c "! grep -E 'sc_auth unpair -u [^ ]+\\\"\$' '$REPO/scripts/uninstall.sh' | grep -v -- '-h'"
 
 echo ""
 if [[ "$FAILED" -eq 0 ]]; then echo "provision-key.sh: all flow checks passed."; else echo "provision-key.sh: FLOW CHECKS FAILED."; exit 1; fi

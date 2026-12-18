@@ -157,6 +157,23 @@ identity_hash_of() {
 
 macos_sees_identity() { sc_auth identities 2>/dev/null | grep -qi -- "$1"; }
 
+# Is THIS key's identity among the smart cards paired with the account? Other keys' pairings
+# do not count: a Mac can have several.
+account_has_pairing() { [[ -n "$1" ]] && sc_auth list -u "$USER_NAME" 2>/dev/null | grep -qi -- "$1"; }
+
+# The identity hash of the login certificate already on the key (for --use-existing-piv).
+# Empty if it cannot be worked out, for example for a non-RSA key.
+existing_identity_hash() {
+    local dir hash=""
+    dir="$(mktemp -d)" || return 0
+    if "$YKMAN" --device "$SERIAL" piv certificates export 9a "$dir/9a.crt" >/dev/null 2>&1 \
+        && openssl x509 -in "$dir/9a.crt" -pubkey -noout > "$dir/9a.pub" 2>/dev/null; then
+        hash="$(identity_hash_of "$dir/9a.pub" || true)"
+    fi
+    rm -rf "$dir"
+    printf '%s' "$hash"
+}
+
 # After new certificates are written, macOS must re-read the key. If it keeps its old view,
 # pairing fails with "RSA signature verification failed, no match" (OSStatus -67808), because
 # macOS checks the key's new signature against the old certificate it remembers.
@@ -200,14 +217,24 @@ make_macos_reread_key() {
 }
 
 # Installs the guard, runs the macOS pairing dialogs, and reports plainly whether it worked.
+# Success means THIS key's identity (argument 5) shows up among the account's pairings.
+# Counting pairings is not enough: an account can already have other keys paired.
 install_and_pair() {
-    local step_install="$1" step_pair="$2" total="$3" pin_words="$4"
+    local step_install="$1" step_pair="$2" total="$3" pin_words="$4" expected="${5:-}"
 
     printf '\n[%s/%s] Installing the walk-away guard...\n' "$step_install" "$total"
     WALKAWAY_NESTED=1 "$SCRIPT_DIR/install.sh" || echo "The guard did not install cleanly (see above). Pairing continues; re-run scripts/install.sh afterwards."
 
     printf '\n[%s/%s] Pairing the key with your Mac account.\n' "$step_pair" "$total"
     local paired_before now paired=0
+    if account_has_pairing "$expected"; then
+        echo "      This key is already paired with your account. macOS lists its identity:"
+        echo "      $expected"
+        echo "      Nothing to pair, so no dialogs will appear."
+        echo ""
+        "$GUARD_BIN" --status 2>/dev/null | sed -n '1,2p' || true
+        return 0
+    fi
     paired_before="$(sc_auth list -u "$USER_NAME" 2>/dev/null | grep -c "Hash:" || true)"
     explain_pairing_dialogs "$pin_words"
     local discard
@@ -217,8 +244,10 @@ install_and_pair() {
     echo "      Waiting up to 3 minutes for you to finish the dialogs..."
     for _ in $(seq 1 90); do
         now="$(sc_auth list -u "$USER_NAME" 2>/dev/null | grep -c "Hash:" || true)"
-        if [[ "$now" -gt "$paired_before" ]]; then
-            paired=1
+        if [[ -n "$expected" ]]; then
+            if account_has_pairing "$expected"; then paired=1; break; fi
+        elif [[ "$now" -gt "$paired_before" ]]; then
+            paired=2   # something was paired, but this script cannot tell whether it was this key
             break
         fi
         sleep 2
@@ -233,13 +262,21 @@ install_and_pair() {
         echo "Try it now: pull the key and the screen locks. Plug it back in. The lock screen"
         echo "then asks for 'PIN': that is your YUBIKEY PIN. With the key out it asks for"
         echo "'Password': that is your MAC LOGIN PASSWORD. Touch ID works either way."
-    elif [[ "$paired_before" -gt 0 ]]; then
-        echo "No NEW pairing was recorded. If this key was already paired with your account, that"
-        echo "is expected and you are done: check the menu-bar icon for a shield."
+    elif [[ "$paired" -eq 2 ]]; then
+        echo "A new pairing was recorded, but this script could not work out this key's identity,"
+        echo "so it CANNOT CONFIRM the pairing is for this key. The guard can: it only arms for"
+        echo "a key that is paired with your account. What it says right now:"
+        sleep 4
         "$GUARD_BIN" --status 2>/dev/null | sed -n '1,2p' || true
+        echo "If that does not say ARMED with this key plugged in, the key is not paired."
     else
         echo "NOT PAIRED YET. The key is ready, but macOS has not paired it with your account,"
         echo "so pulling it will not lock this Mac."
+        if [[ -n "$expected" && "${now:-0}" -gt "$paired_before" ]]; then
+            echo "macOS did record a pairing just now, but for a different smart card, not this key."
+        elif [[ "$paired_before" -gt 0 ]]; then
+            echo "Your account has ${paired_before} other smart-card pairing(s). None of them is this key."
+        fi
         echo "If macOS said 'SmartCard pairing failed ... RSA signature verification failed', it"
         echo "is still reading an old copy of this key. Restart the Mac, then run:"
         echo "  $(basename "$0") --serial ${SERIAL} --use-existing-piv"
@@ -450,7 +487,7 @@ if [[ "$USE_EXISTING" -eq 1 ]]; then
     echo "This script did not set this key's recovery code (PUK) and does not know it. Make sure"
     echo "you have it, or know who issued the key, before you need it."
 
-    install_and_pair 1 2 2 "the smart-card PIN already set on this key"
+    install_and_pair 1 2 2 "the smart-card PIN already set on this key" "$(existing_identity_hash)"
     exit 0
 fi
 
@@ -554,5 +591,5 @@ trap - ERR   # the key itself is now fully set up
 printf '\n[6/8] Making macOS read the key again.\n'
 make_macos_reread_key "$EXPECTED_ID" || exit 1
 
-install_and_pair 7 8 8 "the 6 to 8 digits you chose a moment ago"
+install_and_pair 7 8 8 "the 6 to 8 digits you chose a moment ago" "$EXPECTED_ID"
 file_recovery_code || true
