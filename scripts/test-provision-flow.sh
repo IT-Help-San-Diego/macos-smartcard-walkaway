@@ -22,7 +22,8 @@ echo "guard $*" >> "$STUB/log"
 case "${1:-}" in
     --version) echo "ithelp-smartcard-guard stub"; [[ "${STUB_OLD_GUARD:-0}" == "1" ]] || echo "features: copy-secret" ;;
     --copy-secret) cat > "$STUB/clipboard"; cat "$STUB/clipboard" >> "$STUB/clipboard-history"; echo "" >> "$STUB/clipboard-history" ;;
-    *) echo "state: ARMED"; echo "Armed. Pull your key to lock." ;;
+    *) if [[ "${STUB_GUARD_UNARMED:-0}" == "1" ]]; then echo "state: UNARMED_KEY_NOT_PAIRED"; echo "Not armed. This key is not paired with your account."; exit 1; fi
+       echo "state: ARMED"; echo "Armed. Pull your key to lock." ;;
 esac
 STUB
 
@@ -311,6 +312,16 @@ echo "21. Identity cannot be worked out: a new pairing is reported as unconfirme
 STUB_NO_CERT=1 run unknownid "$PIV_BOTH" $'n\n\n' --serial 11111111 --use-existing-piv
 check "says it cannot confirm the pairing is for this key" says "CANNOT CONFIRM"
 check "does not claim it is paired" bash -c "! grep -q '^Paired\.' '$OUT'"
+
+echo "23. Paired but the guard has not armed: never told to rely on pulling the key (seen on a real Mac)"
+STUB_GUARD_UNARMED=1 run paired-unarmed "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 11111111
+check "reports the pairing" says "^Paired\."
+check "says the guard has not armed" says "has NOT ARMED yet"
+check "does not say try it now" bash -c "! grep -q 'Try it now' '$OUT'"
+check "does not say pulling the key locks" bash -c "! grep -q 'pull the key and the screen locks' '$OUT'"
+run paired-armed "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 11111111
+check "when the guard is armed, says try it now" says "Try it now"
+check "shows the armed state next to it" says "state: ARMED"
 
 echo "22. Uninstall guidance removes one key's pairing, not all of them"
 check "shows how to unpair by hash" grep -q -- '-h <HASH>' "$REPO/scripts/uninstall.sh"

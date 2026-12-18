@@ -217,6 +217,18 @@ make_macos_reread_key() {
 }
 
 # Installs the guard, runs the macOS pairing dialogs, and reports plainly whether it worked.
+# Waits for the running guard to say ARMED. After a pairing the guard can take up to its
+# 30-second recheck to notice, so "paired" and "armed" are reported separately.
+wait_for_guard_armed() {
+    local out
+    for _ in $(seq 1 25); do
+        out="$("$GUARD_BIN" --status 2>/dev/null || true)"
+        if printf '%s\n' "$out" | grep -q "^state: ARMED"; then return 0; fi
+        sleep 2
+    done
+    return 1
+}
+
 # Success means THIS key's identity (argument 5) shows up among the account's pairings.
 # Counting pairings is not enough: an account can already have other keys paired.
 install_and_pair() {
@@ -239,7 +251,9 @@ install_and_pair() {
     explain_pairing_dialogs "$pin_words"
     local discard
     ask discard "      Press Return to open the first dialog: "
-    sc_auth pairing_ui -f || echo "      If no dialog appeared (Focus mode hides it), unplug the key and plug it back in."
+    sc_auth pairing_ui -f || true
+    echo "      (If no dialog shows up within a few seconds, Focus mode may be hiding it:"
+    echo "       unplug the key and plug it back in.)"
 
     echo "      Waiting up to 3 minutes for you to finish the dialogs..."
     for _ in $(seq 1 90); do
@@ -255,13 +269,22 @@ install_and_pair() {
 
     echo ""
     if [[ "$paired" -eq 1 ]]; then
-        echo "Paired. The guard notices within a couple of seconds and arms itself."
-        sleep 4
-        "$GUARD_BIN" --status 2>/dev/null | sed -n '1,2p' || true
-        echo ""
-        echo "Try it now: pull the key and the screen locks. Plug it back in. The lock screen"
-        echo "then asks for 'PIN': that is your YUBIKEY PIN. With the key out it asks for"
-        echo "'Password': that is your MAC LOGIN PASSWORD. Touch ID works either way."
+        echo "Paired. macOS now lists this key under your account."
+        echo "Waiting for the guard to notice and arm (this can take up to a minute)..."
+        if wait_for_guard_armed; then
+            "$GUARD_BIN" --status 2>/dev/null | sed -n '1,2p' || true
+            echo ""
+            echo "Try it now: pull the key and the screen locks. Plug it back in. The lock screen"
+            echo "then asks for 'PIN': that is your YUBIKEY PIN. With the key out it asks for"
+            echo "'Password': that is your MAC LOGIN PASSWORD. Touch ID works either way."
+        else
+            "$GUARD_BIN" --status 2>/dev/null | sed -n '1,2p' || true
+            echo ""
+            echo "The key IS paired, but the guard has NOT ARMED yet, so pulling the key will not"
+            echo "lock this Mac right now. Unplug the key, plug it back in, and wait for the"
+            echo "menu-bar icon to become a shield. If it does not, choose Check Setup... from"
+            echo "that menu: it says what is wrong."
+        fi
         echo ""
         echo "One more place you will meet this. From now on, while the key is plugged in,"
         echo "Terminal's 'sudo' and some macOS dialogs stop asking for a password and ask:"

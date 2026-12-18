@@ -55,7 +55,7 @@ L1b is the general form of "a stale retry cannot cancel a pending lock": no even
 - The macOS shell (`Sources/SmartCardGuard`) builds on the GitHub macOS runner with warnings treated as errors.
 - `--status` with no guard running exits `3` and prints `AGENT_NOT_RUNNING` (asserted in CI).
 - `provision-key.sh` refuses to run without `--serial` (asserted in CI).
-- `scripts/test-provision-flow.sh` runs `provision-key.sh` against stand-in versions of `ykman`, `sc_auth`, `security` and the guard and makes 115 checks over 22 situations: a key with certificates is left alone without a flag; `--use-existing-piv` erases nothing; erasing needs the serial typed; only PIV is ever reset; the recovery code is saved and read back before it is set on the key, and is never set if saving fails; AES192 or TDES by firmware; a pairing that never happens is reported as such; when macOS still shows the key's old certificates the smart-card service is restarted before pairing, and pairing is not attempted if that does not help. This checks the script's decisions. It does not show that the real tools accept the commands.
+- `scripts/test-provision-flow.sh` runs `provision-key.sh` against stand-in versions of `ykman`, `sc_auth`, `security` and the guard and makes 121 checks over 23 situations: a key with certificates is left alone without a flag; `--use-existing-piv` erases nothing; erasing needs the serial typed; only PIV is ever reset; the recovery code is saved and read back before it is set on the key, and is never set if saving fails; AES192 or TDES by firmware; a pairing that never happens is reported as such; when macOS still shows the key's old certificates the smart-card service is restarted before pairing, and pairing is not attempted if that does not help. This checks the script's decisions. It does not show that the real tools accept the commands.
 
 ## 3. Observed on one Mac only
 
@@ -104,6 +104,14 @@ A second agent (Hermes, run by the owner on the same Mac) was asked to attack th
 The reviewer also pointed out that a clean run on a Mac with no other pairing cannot exercise the first defect, so that fix rests on the flow test alone.
 
 **Found by the owner during the clean-run teardown, same day:** with the paired key plugged in, `sudo` asked `Enter PIN for 'Certificate For PIV Authentication (<user> macOS Login)':`. It wanted the YubiKey PIN, but the certificate name this project had chosen made it read like a request for the login password, and a wrong entry costs one of three PIN tries. He stopped and asked before typing. The certificates are now named `<user> YubiKey <serial>` and `<user> YubiKey <serial> key management`, and the set-up script, the uninstall script and the README say what `sudo` asks for with the key in and out. That `sudo` uses the card's PIN when a paired card is present is this project's reading of the prompt, not something it has checked against Apple's documentation.
+
+**Clean run on the same Mac at `98cabdf` (uninstall, unpair by hash, wipe, set up), terminal output read directly:**
+
+- All eight steps ran. The keychain save took the standard-input route (no fallback message). Unplugging and replugging alone was enough for macOS to show the new certificate; the smart-card service did not need restarting. One run.
+- Pairing was detected by this key's identity hash.
+- **A defect was visible in the output:** the script printed "Paired." and "Try it now: pull the key and the screen locks" directly above the guard's own status, `UNARMED_KEY_NOT_PAIRED`. The script asked the guard four seconds after pairing; the guard had stopped its fast polling by then and re-checks every 30 s. For up to half a minute the script's instruction was false. The script now waits for the guard to report `ARMED` before saying "try it now", and says plainly when it has not armed.
+- The script also printed "If no dialog appeared..." although pairing went through, because `sc_auth pairing_ui -f` returned a non-zero status. Why it does is not known. The hint is now printed as a hint, not as a failure.
+- Whether the guard did arm afterwards on this run is not shown by the output received.
 
 ## 4. Not yet run by anyone
 
