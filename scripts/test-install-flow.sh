@@ -46,7 +46,29 @@ case "$1" in
 esac
 STUB
 printf '#!/usr/bin/env bash\necho "screenLock delay is immediate" >&2\n' > "$WORK/bin/sysadminctl"
-for tool in codesign plutil sleep; do printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/bin/$tool"; done
+cat > "$WORK/bin/sfltool" <<'STUB'
+#!/usr/bin/env bash
+# Stand-in for `sfltool dumpbtm`, in the layout copied from a real Mac (macOS 27.3).
+# STUB_BTM: on, off, absent, odd, hang, or "on-then-off" (on for the first look, off after).
+echo "sfltool $*" >> "$STUB/log"
+state="${STUB_BTM:-absent}"
+if [[ "$state" == "on-then-off" ]]; then
+    if [[ -e "$STUB/btm-looked" ]]; then state=off; else state=on; : > "$STUB/btm-looked"; fi
+fi
+[[ "$state" == "hang" ]] && exec /bin/sleep 30
+record() { # <name> <disposition> <identifier>
+    printf '\n #%s:\n                 UUID: 0000\n                 Name: %s\n          Disposition: %s\n           Identifier: %s\n      Executable Path: x\n' "$4" "$1" "$2" "$3"
+}
+record osascript "[disabled, allowed, notified] (0xa)" "8.ai.example.other" 5
+case "$state" in
+    on)  record ithelp-smartcard-guard "[enabled, allowed, not notified] (0x3)" "8.tech.it-help.smartcard-guard" 6 ;;
+    off) record ithelp-smartcard-guard "[disabled, allowed, notified] (0xa)" "8.tech.it-help.smartcard-guard" 6 ;;
+    odd) record ithelp-smartcard-guard "[paused] (0x9)" "8.tech.it-help.smartcard-guard" 6 ;;
+esac
+record osascript "[enabled, allowed, notified] (0xb)" "8.ai.example.another" 7
+STUB
+for tool in codesign plutil; do printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/bin/$tool"; done
+printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/bin/sleep"
 chmod +x "$WORK/bin/"* "$WORK/built/ithelp-smartcard-guard"
 export STUB_BUILT="$WORK/built"
 
@@ -105,6 +127,30 @@ WALKAWAY_NESTED=1 run nested
 check "succeeds" test "$CODE" -eq 0
 check "no DONE" bash -c "! grep -q 'DONE' '$OUT'"
 check "says the guard is running" says "The guard is running"
+
+echo "7. Switched OFF in Login Items: the installer does not override it (seen on a real Mac)"
+STUB_BTM=off run switchedoff
+check "exits with an error" test "$CODE" -ne 0
+check "says it stopped and why" says "STOPPED: 'ithelp-smartcard-guard' is switched OFF"
+check "says it will not override the switch" says "will not override that"
+check "never asks macOS to start the guard" not_logged "launchctl bootstrap\|launchctl load\|launchctl enable"
+check "never stops a running copy either" not_logged "launchctl bootout"
+check "installs nothing" test ! -e "$STUB/home/.local/libexec/ithelp-smartcard-guard"
+check "never claims it is done" bash -c "! grep -q '^DONE' '$OUT'"
+
+echo "8. Listed as on, or not listed yet, or unreadable: the installer carries on"
+STUB_BTM=on run listedon
+check "listed as on: ends armed" says "DONE. The guard is running and ARMED"
+STUB_BTM=odd run listedodd
+check "a word it does not know is not read as off" says "DONE. The guard is running and ARMED"
+STUB_BTM=hang run btmhang
+check "a tool that never answers does not hang the installer" says "DONE. The guard is running and ARMED"
+
+echo "9. Running now but listed as off afterwards: says it will not survive the next login"
+STUB_BTM=on-then-off run offafter
+check "exits with an error" test "$CODE" -ne 0
+check "warns it will not start at the next login" says "will NOT start the next time you log in"
+check "never claims it is done" bash -c "! grep -q '^DONE' '$OUT'"
 
 echo ""
 if [[ "$FAILED" -eq 0 ]]; then echo "install.sh: all flow checks passed."; else echo "install.sh: FLOW CHECKS FAILED."; exit 1; fi

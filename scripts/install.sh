@@ -27,6 +27,35 @@ guard_is_switched_off() {
     launchctl print-disabled "$DOMAIN" 2>/dev/null | grep -Eq "\"$LABEL\" => (disabled|true)"
 }
 
+# The switch in Login Items, as `sfltool dumpbtm` lists it: on, off, absent (never registered)
+# or unknown. Seen on a real Mac: with this switch OFF, an earlier version of this installer
+# started the guard anyway and said DONE. That overrode the person's own setting, so this is
+# now read before anything is touched. sfltool gets 3 seconds: on one machine it never answered.
+login_item_state() {
+    local tmp pid waited=0
+    tmp="$(mktemp)"
+    ( sfltool dumpbtm > "$tmp" 2>/dev/null </dev/null ) &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        if [[ "$waited" -ge 6 ]]; then kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -f "$tmp"; echo unknown; return; fi
+        sleep 0.5; waited=$((waited + 1))
+    done
+    if ! wait "$pid" || [[ ! -s "$tmp" ]]; then rm -f "$tmp"; echo unknown; return; fi
+    awk -v want="$LABEL" '
+        /^[[:space:]]*#/ { disp = "" }
+        /Disposition:/   { disp = $0 }
+        /Identifier:/    {
+            id = $NF
+            if (id == want || (length(id) > length(want) && substr(id, length(id) - length(want)) == "." want)) {
+                found = 1
+                if (disp ~ /\[enabled/) on++; else if (disp ~ /\[disabled/) off++; else odd++
+            }
+        }
+        END { if (!found) print "absent"; else if (odd || (on && off)) print "unknown"; else if (off) print "off"; else print "on" }
+    ' "$tmp"
+    rm -f "$tmp"
+}
+
 MENUBAR_ARG=""
 if [[ "${1:-}" == "--no-menubar" ]]; then
     MENUBAR_ARG=$'        <string>--no-menubar</string>\n'
@@ -40,6 +69,18 @@ else
     step() { printf '\n[%s/5] %s\n' "$1" "$2"; }
 fi
 note() { printf '      %s\n' "$1"; }
+
+if [[ "$(login_item_state)" == "off" ]]; then
+    echo ""
+    echo "STOPPED: 'ithelp-smartcard-guard' is switched OFF in"
+    echo "  $LOGIN_ITEMS"
+    echo "You, someone else, or macOS switched it off. This installer will not override that"
+    echo "switch: it is yours. Nothing was changed."
+    echo ""
+    echo "If you want the guard: switch it ON there, then run this again."
+    echo "Until then, pulling your key will NOT lock this Mac."
+    exit 1
+fi
 
 step 1 "Building the guard on this Mac (about a minute the first time)..."
 if ! command -v swift >/dev/null 2>&1; then
@@ -140,6 +181,15 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     [[ -n "$STATE" && "$STATE" != "AGENT_NOT_RUNNING" && "$STATE" != "UNARMED_CHECKING_KEY" ]] && break
     sleep 1
 done
+
+# The guard can be running now and still be barred from starting at the next login.
+if [[ "$STATE" != "AGENT_NOT_RUNNING" && -n "$STATE" && "$(login_item_state)" == "off" ]]; then
+    echo ""
+    echo "WARNING: the guard is running now, but macOS lists 'ithelp-smartcard-guard' as switched"
+    echo "OFF in $LOGIN_ITEMS."
+    echo "It will NOT start the next time you log in or restart. Switch it on there to keep it."
+    exit 1
+fi
 
 # As a step of provision-key.sh this is not the end, so it must not say DONE (a real
 # first run showed "DONE." at step 7 of 8). One line, and the caller carries on.

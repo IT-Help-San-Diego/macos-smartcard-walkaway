@@ -131,7 +131,7 @@ The flow test cannot see whether the real `ykman` still prints anything after it
 
 **Restart and Login Items (same day), from reading Apple's and Yubico's documentation and reports by others. Nothing in this paragraph has been run on the Mac:**
 
-- The installer now uses `launchctl bootout`, `enable` and `bootstrap` in place of the legacy `load -w`, waits for the old copy to go, retries, falls back to `load -w`, and reports macOS's own error text. `scripts/test-install-flow.sh` makes 24 checks over 6 situations against a stand-in `launchctl`: accepted, slow to stop, refused then accepted the old way, refused outright, previously switched off, and run as a step of set-up. Three planted bugs were each caught. What the real `launchctl` does in each case is not tested.
+- The installer now uses `launchctl bootout`, `enable` and `bootstrap` in place of the legacy `load -w`, waits for the old copy to go, retries, falls back to `load -w`, and reports macOS's own error text. `scripts/test-install-flow.sh` made 24 checks over 6 situations at that point, against a stand-in `launchctl`: accepted, slow to stop, refused then accepted the old way, refused outright, previously switched off, and run as a step of set-up. Three planted bugs were each caught. What the real `launchctl` does in each case is not tested.
 - `--status` reports `installed` and `startup_switch`, and words the not-running case three ways: not installed, switched off, or installed but not running (check Login Items). The reader for `launchctl print-disabled` output is unit-tested against both spellings that have shipped; whether a switch flipped in System Settings shows up in that output on macOS 27 is not known, and reports by others describe a second mechanism that it would not show.
 - The closing card, the welcome dialog and the README say what the first login after a restart asks for. That the first login wants the password and not Touch ID is Apple's documented rule. That a plugged-in key turns the box into a PIN box is documented by Yubico. Whether the PIN is accepted there on this Mac has not been tried.
 
@@ -144,6 +144,13 @@ The flow test cannot see whether the real `ykman` still prints anything after it
 - Switched back on: the row read "Running in background" and the shield returned within seconds, before any log-out. After the next login, `ARMED`.
 - One run of each.
 - `sfltool dumpbtm`, run as the ordinary user with the switch on, listed the guard with `Disposition: [enabled, allowed, not notified]` and asked for no password. `--status` and Check Setup now read that line (`login_item` in the output). The reader is unit-tested against that real output. **The switched-off spelling (`[disabled, ...]`) is taken from other people's reports and has not been captured on this Mac**, so "SWITCHED OFF in Login Items" is unconfirmed until it has. Anything the reader does not recognise is reported as `unknown`, and the message falls back to "most likely switched off, check Login Items".
+
+**The installer overrode the off switch (found by the owner, same Mac, at `e6918f7`):**
+
+- With `ithelp-smartcard-guard` switched OFF in Login Items, the owner ran `install.sh`. A Touch ID prompt appeared for about a second and went away by itself. The installer ended `DONE. The guard is running and ARMED` and said nothing about the switch.
+- That is a defect: the README said this project does not turn the guard back on by itself. Whether the switch was left on, or the guard was only started for that login session and would not start at the next one, was not recorded. What asked for Touch ID is not known.
+- `install.sh` now reads the Login Items state from `sfltool dumpbtm` before touching anything. If the guard is listed as off it stops, changes nothing, and says to switch it on. After starting the guard it reads the state again and warns if the guard is running but listed as off. `scripts/test-install-flow.sh` covers this against a stand-in `sfltool` (37 checks over 9 situations in all); putting the override back fails three checks.
+- **Unconfirmed on this Mac:** that a switched-off guard is listed as `[disabled, ...]`. If macOS spells it another way, the installer reads "unknown" and carries on as before.
 
 ## 4. Not yet run by anyone
 
