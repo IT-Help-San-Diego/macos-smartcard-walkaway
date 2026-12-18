@@ -219,6 +219,17 @@ In both cases the guard logged `ARMED ... (verified earlier in this session)`, s
 - **Not shown:** the repeat of the wake request. Neither try logged "still dark", so the first request was enough, and neither gap was as short as the 4.9 s case that failed earlier. That failure has not been reproduced, so the fix for it is untested.
 - Only the armed state was seen. The amber, red and uncoloured states of the new drawing have not been seen on a screen.
 
+**The fast re-plug, reproduced on the Mac at `cc969fb` (guard log pasted by the owner, read directly):**
+
+| Lock confirmed | Key back in | Gap | First wake request | Still dark at 2 s | Still dark at 5 s |
+|---|---|---|---|---|---|
+| 07:48:48.76 | 07:48:51.33 | 2.6 s | logged | no line | logged, asked again |
+| 07:49:26.47 | 07:49:28.67 | 2.2 s | logged | no line | logged, asked again |
+
+The owner reports the screens came back both times. So the first request was lost, the main display was not yet reported asleep 2 s after it, it was asleep at 5 s, and the request made then worked. That supports the earlier inference and puts the recovery at about 5 s after the key goes back in. Two cases. Whether the screens would have come back without the repeat was not tested in this run; the earlier 4.9 s case, without the repeat, stayed dark. A third look at 9 s was added afterwards in case a display takes longer to finish going dark; not tested.
+
+**Added at the owner's request:** "Quit Walk-Away Guard…" in the menu. It asks first and says that pulling the key will not lock while the guard is quit. The start-up file now tells launchd to restart the guard after a failure but not after a clean exit (`KeepAlive` with `SuccessfulExit` false, per Apple's `launchd.plist` man page), so a quit lasts until the next login. `--status` reports a quit as such and gives the command to start it. The installer test checks the start-up file. The menu item, the dialog and what launchd does after the quit have not been run on a Mac.
+
 **A defect found by a failing CI run (`01c9e74`, 17 Dec 2026).** One installer check failed in CI after passing three times with the same code. The cause was in `install.sh`, not the test: `launchctl print-disabled ... | grep -q` under `set -o pipefail`. `grep -q` stops reading at the first match; if `launchctl` is still writing, it is killed, the pipeline counts as failed, and the installer reads that as "not disabled". So a guard disabled with `launchctl` could be missed, depending on timing. Fixed by collecting the output before searching it, in `install.sh` and in three places in `provision-key.sh` that had the same shape (two of them decide whether a key is paired). The test stand-in now prints a long list after the match; with that, the old form fails 13 checks on every run instead of occasionally. Not reproduced on a Mac. The failed run is left in the history.
 
 ## 4. Not yet run by anyone

@@ -245,6 +245,8 @@ final class GuardController: NSObject {
         action("Re-scan Keys", #selector(rescanClicked))
         action("Open Log", #selector(openLogClicked))
         menu.addItem(.separator())
+        action("Quit Walk-Away Guard…", #selector(quitClicked))
+        menu.addItem(.separator())
         _ = info("Walk-Away Guard \(guardVersion)")
 
         item.menu = menu
@@ -262,17 +264,17 @@ final class GuardController: NSObject {
         }
     }
 
-    /// Wakes the display so the unlock prompt shows, then looks twice more.
+    /// Wakes the display so the unlock prompt shows, then looks three more times.
     ///
-    /// Seen on a real Mac: the key was plugged back in 5 s after a lock, while the monitors
-    /// were still on their way to dark, and they stayed dark. A re-plug 8 s after another
-    /// pull was fine. The log of that moment did not record the wake request, so the cause is
-    /// inferred, not measured: a wake request that lands while displays are powering down is
-    /// lost. Hence the request is now logged, and repeated if the display is still asleep.
+    /// Measured on a real Mac (guard log, 17 Dec 2026): with the key back in 2.2 s and 2.6 s
+    /// after a lock, the first request did nothing, the main display was not yet reported
+    /// asleep at 2 s, it was asleep at 5 s, and the request made then brought the screens
+    /// back. So a request that lands while the monitors are still powering down is lost, and
+    /// the display has to be asked again once it has finished going dark.
     private func wakeDisplayAndCheck() {
         wakeDisplayForUnlockPrompt()
         Log.write("Asked macOS to wake the display so the unlock prompt shows.")
-        for delay in [2, 5] {
+        for delay in [2, 5, 9] {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(delay))
                 guard isScreenLocked(), displayIsAsleep() else { return }
@@ -374,6 +376,27 @@ final class GuardController: NSObject {
     @objc private func rescanClicked() {
         Log.write("Re-scan requested from the menu.")
         send(.rescan)
+    }
+
+    /// Quitting is the person's right, and it must never be silent about what it costs.
+    /// The start-up file tells launchd to restart the guard only after a failure, so a clean
+    /// exit here stays quit until the next login, or until the start command is run.
+    @objc private func quitClicked() {
+        let start = launchdStartCommand(uid: getuid(), label: guardLaunchLabel)
+        let choice = ask(
+            title: "Quit the Walk-Away Guard?",
+            text: "While it is quit, pulling your key will NOT lock this Mac.\n\nIt starts again by itself the next time you log in. To start it sooner, run this in Terminal:\n\n\(start)\n\nTouch ID and your Mac login password keep working as always.",
+            style: .warning,
+            buttons: ["Cancel", "Quit Guard"])
+        guard choice == 1 else { return }
+        Log.write("Quit from the menu by the person at this Mac. Pulling the key will NOT lock until the guard is started again.")
+        if var record = lastWritten {
+            record.state = quitFromMenuState
+            record.summary = "Quit from its menu."
+            record.updatedAt = Date().ISO8601Format()
+            StateFile.write(record)
+        }
+        exit(0)
     }
 
     @objc private func openLogClicked() {

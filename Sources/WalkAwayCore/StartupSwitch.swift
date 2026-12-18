@@ -51,3 +51,13 @@ public func startupSwitch(fromPrintDisabled output: String, label: String) -> St
 public func launchdEnableCommand(uid: UInt32, label: String) -> String {
     "launchctl enable gui/\(uid)/\(label)"
 }
+
+/// The state name a guard leaves in its state file when the person quits it from its menu.
+public let quitFromMenuState = "QUIT_FROM_MENU"
+
+/// The command that starts a guard that was quit from its menu, without logging out.
+/// Quitting leaves the job loaded in launchd (it is set to restart only after a failure),
+/// so it can be started in place.
+public func launchdStartCommand(uid: UInt32, label: String) -> String {
+    "launchctl kickstart gui/\(uid)/\(label)"
+}

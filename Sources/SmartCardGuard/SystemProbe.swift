@@ -184,7 +184,8 @@ func guardStartupSwitch(uid: uid_t) -> StartupSwitch? {
 }
 
 /// Whether launchd has the guard loaded in `uid`'s login session, or nil if launchctl could not
-/// be run. The guard is kept alive, so "installed but not loaded" means macOS or the person
+/// be run. The job stays loaded for the whole login session, even after
+/// a quit from the menu, so "installed but not loaded" means macOS or the person
 /// stopped it; the usual way is the switch in Login Items.
 func guardIsLoadedInLaunchd(uid: uid_t) -> Bool? {
     let process = Process()

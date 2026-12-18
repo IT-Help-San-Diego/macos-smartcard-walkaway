@@ -52,4 +52,9 @@ final class StartupSwitchTests: XCTestCase {
         XCTAssertEqual(launchdEnableCommand(uid: 501, label: label),
                        "launchctl enable gui/501/tech.it-help.smartcard-guard")
     }
+
+    func testStartCommandNamesTheUserAndTheJob() {
+        XCTAssertEqual(launchdStartCommand(uid: 501, label: label),
+                       "launchctl kickstart gui/501/tech.it-help.smartcard-guard")
+    }
 }

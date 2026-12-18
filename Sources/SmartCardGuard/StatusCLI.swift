@@ -43,6 +43,8 @@ func runStatusCLI(asJSON: Bool) -> Never {
         let notLocking = "Pulling the key will NOT lock this Mac."
         if !installed {
             summary = "The walk-away guard is not installed for \(user). \(notLocking) To install it, run scripts/install.sh."
+        } else if let saved, saved.state == quitFromMenuState, loaded != false {
+            summary = "The walk-away guard was quit from its menu (\(saved.updatedAt)). \(notLocking) It starts again the next time \(user) logs in. To start it now, run: \(launchdStartCommand(uid: uid, label: guardLaunchLabel))"
         } else if startup == .off {
             summary = "The walk-away guard is installed for \(user) but was disabled with launchctl, so macOS did not start it. \(notLocking) To turn it back on, run: \(launchdEnableCommand(uid: uid, label: guardLaunchLabel))  and then scripts/install.sh."
         } else {

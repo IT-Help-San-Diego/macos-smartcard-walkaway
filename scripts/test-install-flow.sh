@@ -95,6 +95,7 @@ check "does not need the older command" not_logged "launchctl load"
 check "ends armed" says "DONE. The guard is running and ARMED"
 check "warns what switching it off in Login Items does" says "stops starting at login"
 check "writes the start-up file" test -s "$STUB/home/Library/LaunchAgents/tech.it-help.smartcard-guard.plist"
+check "restarts the guard after a failure, not after a clean quit" bash -c "grep -A3 '<key>KeepAlive</key>' '$STUB/home/Library/LaunchAgents/tech.it-help.smartcard-guard.plist' | tr -d ' \n' | grep -q '<dict><key>SuccessfulExit</key><false/>'"
 
 echo "2. The old copy takes a moment to stop"
 STUB_LINGER=3 run linger

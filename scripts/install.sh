@@ -56,8 +56,8 @@ note() { printf '      %s\n' "$1"; }
 
 # Do not start a guard that has been switched off.
 #
-# This guard is set to be kept running, so while you are logged in at the Mac launchd always
-# has it loaded. If its start-up file is installed and launchd does NOT have it loaded, then
+# launchd keeps this guard loaded for as long as you are logged in at the Mac, whether it is
+# running or was quit from its menu. If its start-up file is installed and launchd does NOT have it loaded, then
 # macOS, or you, stopped it. The usual way is the switch in Login Items. An earlier version of
 # this installer started the guard anyway in that state and said DONE (found on a real Mac);
 # asking launchd to start it gets round that switch for the current login only.
@@ -176,7 +176,10 @@ ${MENUBAR_ARG}    </array>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
-    <true/>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
     <key>ProcessType</key>
     <string>Interactive</string>
     <key>StandardOutPath</key>
@@ -186,6 +189,9 @@ ${MENUBAR_ARG}    </array>
 </dict>
 </plist>
 EOF
+# KeepAlive above: launchd restarts the guard if it crashes or is killed, but not after a clean
+# exit. That is what lets "Quit Walk-Away Guard..." in its menu mean what it says. (launchd.plist
+# man page: with SuccessfulExit false the job is restarted only when it did not exit with zero.)
 plutil -lint "$PLIST_PATH" >/dev/null
 STARTED=0
 START_ERROR=""
