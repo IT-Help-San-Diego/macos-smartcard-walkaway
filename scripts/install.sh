@@ -130,7 +130,7 @@ if [[ "$STARTED" -ne 1 ]]; then
 fi
 note "macOS may show a 'Background Items Added' notice. That is this guard: leave it on."
 note "If you ever switch 'ithelp-smartcard-guard' off in $LOGIN_ITEMS,"
-note "the guard stops starting at login and pulling your key stops locking this Mac."
+note "the guard stops at once, stops starting at login, and pulling your key stops locking this Mac."
 
 step 5 "Asking the running guard how it is doing..."
 STATE="AGENT_NOT_RUNNING"
@@ -147,8 +147,8 @@ if [[ "${WALKAWAY_NESTED:-0}" == "1" ]]; then
     case "$STATE" in
         AGENT_NOT_RUNNING|"")
             note "PROBLEM: the guard was installed but is not running. Pulling your key will NOT lock."
-            note "Check that 'ithelp-smartcard-guard' is switched on in $LOGIN_ITEMS,"
-            note "then run install.sh again. The log may say more:  tail -n 20 '$LOG_PATH'"
+            note "Check that 'ithelp-smartcard-guard' is switched on in $LOGIN_ITEMS."
+            note "It starts as soon as it is. The log may say more:  tail -n 20 '$LOG_PATH'"
             exit 1 ;;
         ARMED) note "The guard is running and already armed." ;;
         *)     note "The guard is running. It arms once the key is paired, which is the next step." ;;
@@ -176,7 +176,7 @@ case "$STATE" in
         echo "PROBLEM: the guard was installed but is not running. Pulling your key will NOT lock."
         echo "The usual reason: 'ithelp-smartcard-guard' is switched off in"
         echo "  $LOGIN_ITEMS"
-        echo "Switch it on there, then run install.sh again. Only you can flip that switch; this"
+        echo "Switch it on there and the guard starts at once. Only you can flip that switch; this"
         echo "script will not do it for you. The log may say more:  tail -n 20 '$LOG_PATH'"
         exit 1
         ;;

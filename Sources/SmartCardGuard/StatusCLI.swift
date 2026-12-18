@@ -45,7 +45,10 @@ func runStatusCLI(asJSON: Bool) -> Never {
         } else if startup == .off {
             summary = "The walk-away guard is installed for \(user) but has been SWITCHED OFF, so macOS did not start it. \(notLocking) To turn it back on: open \(loginItemsWhere), switch 'ithelp-smartcard-guard' on, then log out and back in."
         } else {
-            summary = "The walk-away guard is installed for \(user) but is not running. \(notLocking) Log out and back in. If it still does not start, open \(loginItemsWhere) and check that 'ithelp-smartcard-guard' is switched on: macOS can block it there without telling this tool."
+            // Seen on macOS 27.3: switching the item off in Login Items stops the guard at once
+            // and keeps it from starting, while launchd still lists it as enabled. So this is
+            // the likeliest cause, and it goes first.
+            summary = "The walk-away guard is installed for \(user) but is not running. \(notLocking) Most likely it has been switched off: open \(loginItemsWhere) and switch 'ithelp-smartcard-guard' on. It starts again at once. (macOS does not tell this tool when that switch is off, so this is the first thing to check, not a certainty.) If the switch is already on, log out and back in."
         }
         exitCode = 3
     }
@@ -60,7 +63,8 @@ func runStatusCLI(asJSON: Bool) -> Never {
         "lock_function_available": LockBackend.canResolveSymbol(),
         "enforce_smartcard": isEnforceSmartCardEnabled(),
         "installed": installed,
-        "startup_switch": startup?.rawValue ?? "unknown",
+        // What launchd says, and only that. "no" does NOT mean the Login Items switch is on.
+        "launchd_disabled": startup.map { $0 == .off ? "yes" : "no" } ?? "unknown",
     ]
     if let saved, running {
         payload["agent_version"] = saved.version
