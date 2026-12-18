@@ -199,6 +199,19 @@ Terminal output and screenshots read directly. One run. The key went through the
 
 **Changed in response to the first point:** every state now shows a word beside the icon, in bold and in the icon's colour: `Armed`, `No key`, `Checking`, `Locking`, `Unarmed`, `Lock off`, `Check lock`. The words live in the core with tests that every state has one and only the armed state says `Armed`. Not yet seen on a screen.
 
+**Seen on the Mac at `6318714` (screenshot read directly):** the menu bar shows the green shield and the word `Armed` in bold green. The owner's judgement: better, but the icon is still smaller than neighbouring apps' icons, which fill the bar's height.
+
+**The dark screens after a fast re-plug, from the guard's log (pasted by the owner, read directly; times are UTC):**
+
+| Pull, lock confirmed | Key back in | Gap | Screens |
+|---|---|---|---|
+| 07:23:10.68 | 07:23:15.54 | 4.9 s | stayed dark (owner's report) |
+| already locked, pulled 07:23:30.79 | 07:23:38.54 | 7.7 s after the pull | came back (owner's report) |
+
+In both cases the guard logged `ARMED ... (verified earlier in this session)`, so it saw the key return and armed. What it did about the display is not in the log: the wake request was never logged. So the cause is inferred, not measured: a wake request made while the monitors are still powering down is lost. Two cases are not enough to put a number on "too fast".
+
+**Changed in response:** the wake request is now logged, and the guard looks again 2 s and 5 s later and asks again if the screen is still locked and the main display is still asleep. The menu-bar icon is drawn as tall as the bar allows, two-part symbols get a solid coloured body with a white mark, the word is larger, and the item is outlined in the state colour. None of this has been seen on a screen; the drawing and wake code compile only on macOS.
+
 **A defect found by a failing CI run (`01c9e74`, 17 Dec 2026).** One installer check failed in CI after passing three times with the same code. The cause was in `install.sh`, not the test: `launchctl print-disabled ... | grep -q` under `set -o pipefail`. `grep -q` stops reading at the first match; if `launchctl` is still writing, it is killed, the pipeline counts as failed, and the installer reads that as "not disabled". So a guard disabled with `launchctl` could be missed, depending on timing. Fixed by collecting the output before searching it, in `install.sh` and in three places in `provision-key.sh` that had the same shape (two of them decide whether a key is paired). The test stand-in now prints a long list after the match; with that, the old form fails 13 checks on every run instead of occasionally. Not reproduced on a Mac. The failed run is left in the history.
 
 ## 4. Not yet run by anyone

@@ -143,7 +143,7 @@ final class GuardController: NSObject {
             }
 
         case .wakeDisplay:
-            wakeDisplayForUnlockPrompt()
+            wakeDisplayAndCheck()
 
         case .lockConfirmed:
             lastLockConfirmed = true
@@ -262,6 +262,26 @@ final class GuardController: NSObject {
         }
     }
 
+    /// Wakes the display so the unlock prompt shows, then looks twice more.
+    ///
+    /// Seen on a real Mac: the key was plugged back in 5 s after a lock, while the monitors
+    /// were still on their way to dark, and they stayed dark. A re-plug 8 s after another
+    /// pull was fine. The log of that moment did not record the wake request, so the cause is
+    /// inferred, not measured: a wake request that lands while displays are powering down is
+    /// lost. Hence the request is now logged, and repeated if the display is still asleep.
+    private func wakeDisplayAndCheck() {
+        wakeDisplayForUnlockPrompt()
+        Log.write("Asked macOS to wake the display so the unlock prompt shows.")
+        for delay in [2, 5] {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(delay))
+                guard isScreenLocked(), displayIsAsleep() else { return }
+                Log.write("The display is still dark \(delay) s later; asking macOS to wake it again.")
+                wakeDisplayForUnlockPrompt()
+            }
+        }
+    }
+
     private func menuBarColour(for tint: StatusTint) -> NSColor? {
         switch tint {
         case .protecting: return .systemGreen
@@ -278,27 +298,39 @@ final class GuardController: NSObject {
 
         if let button = statusItem?.button {
             let word: String
+            let colour = menuBarColour(for: state.tint)
             if let base = NSImage(systemSymbolName: shown.symbol, accessibilityDescription: shown.headline) {
-                // Larger and heavier than the system default so it can be found in a full menu
-                // bar, and coloured by state (asked for by the owner, who has low vision).
-                // Colour is an extra cue: the shape and the word beside it still carry the
-                // meaning. With no colour the icon is a template and follows the menu bar.
-                let size = NSImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
-                let colour = menuBarColour(for: state.tint)
-                let config = colour.map { size.applying(NSImage.SymbolConfiguration(hierarchicalColor: $0)) } ?? size
+                // As tall as the menu bar allows, so it stands beside other apps' full-height
+                // icons (asked for by the owner, who has low vision). Colour is an extra cue:
+                // the shape and the word still carry the meaning. With no colour the icon is
+                // a template and follows the menu bar.
+                let points = max(17, min(22, NSStatusBar.system.thickness - 3))
+                let size = NSImage.SymbolConfiguration(pointSize: points, weight: .bold)
+                // Two-part filled symbols (shield with lock, octagon with cross) get a solid
+                // coloured body and a white mark. Others are drawn in the one colour.
+                let paint: NSImage.SymbolConfiguration? = colour.map {
+                    shown.symbol.hasSuffix(".fill")
+                        ? NSImage.SymbolConfiguration(paletteColors: [.white, $0])
+                        : NSImage.SymbolConfiguration(hierarchicalColor: $0)
+                }
+                let config = paint.map { size.applying($0) } ?? size
                 let image = base.withSymbolConfiguration(config) ?? base
                 image.isTemplate = (colour == nil)
                 button.image = image
-                word = " \(state.menuWord)"
+                word = " \(state.menuWord) "
             } else {
                 button.image = nil
-                word = state.menuWord
+                word = " \(state.menuWord) "
             }
-            // The word is always shown, bold, in the icon's colour. The owner asked for the
-            // item to use its space: a lone small shield was lost among other menu-bar items.
-            var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 14)]
-            if let colour = menuBarColour(for: state.tint) { attributes[.foregroundColor] = colour }
+            // The word is always shown, bold, in the state's colour, and the whole item is
+            // outlined in that colour. A lone small shield was lost among other menu-bar items.
+            var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 15)]
+            if let colour { attributes[.foregroundColor] = colour }
             button.attributedTitle = NSAttributedString(string: word, attributes: attributes)
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 6
+            button.layer?.borderWidth = colour == nil ? 0 : 1.5
+            button.layer?.borderColor = colour?.cgColor
             button.toolTip = "Walk-Away Guard: \(shown.headline)"
         }
         stateMenuItem?.title = shown.headline

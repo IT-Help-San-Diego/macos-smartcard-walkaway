@@ -132,6 +132,11 @@ func wakeDisplayForUnlockPrompt() {
     }
 }
 
+/// Whether the main display is powered down.
+func displayIsAsleep() -> Bool {
+    CGDisplayIsAsleep(CGMainDisplayID()) != 0
+}
+
 /// "immediate", "300 seconds", "off"... as reported by `sysadminctl -screenLock status`, or nil
 /// if the tool could not be run or its output was not understood.
 func screenLockDelayDescription() -> String? {
