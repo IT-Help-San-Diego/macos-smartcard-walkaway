@@ -180,6 +180,21 @@ Checks after the fixes: 37 Swift tests pass; `test-install-flow.sh` 57 checks ov
 
 **Not established:** any of these four on real hardware; whether a disabled job really refuses `bootstrap` on macOS 27.3; what `kickstart -k` does to a disabled, loaded job (the reviewer's open item).
 
+## 3c. Guided start with nothing erased, on the Mac at `85888f8` (17 Dec 2026)
+
+Terminal output and screenshots read directly. One run. The key went through the OWC dock and extension cable as before.
+
+- `sc_auth list` showed one pairing, `253E1675...`. `sudo sc_auth unpair -u <user> -h <that hash>` asked `Enter PIN for 'Certificate For PIV Authentication (careybalboa YubiKey 14421404)'` and printed nothing more. `sc_auth list` then printed nothing.
+- **The guard went on saying Armed.** A screenshot 1 to 2 minutes after the un-pair shows the menu reading "Armed. Pull your key to lock. Your paired key is plugged in." The instructions given to the owner said the icon would change within 30 seconds. That was the author's mistake: the 30-second re-check applies only to a key that is not armed. An armed key is not re-checked. Now listed as known weakness 11 in `THREAT-MODEL.md`.
+- `./scripts/provision-key.sh` with no options found the key by itself, listed the two certificates with the date they were made, and asked keep, erase or stop. The owner typed `1`. Nothing was erased, and no serial had to be typed.
+- The nested installer printed bullets, not numbered steps, and ended "The guard is running. It arms once the key is paired". During the pairing step the menu bar showed an hourglass and the word `Checking` (screenshot). So the restarted guard did re-check the key and stopped claiming Armed.
+- The pairing dialogs were completed. The script printed `Paired.`, `Waiting for the guard to arm...`, `Armed.`, then the card headed `YOU ARE SET UP` with `Guard: ARMED`. From starting the command to the prompt returning took about three minutes by the terminal's clock (23:10 to 23:13), dialogs included. The time from pairing to armed was not measured.
+- Pull test: the guard's menu and its Check Setup window both show "Last walk-away lock: 11:14 PM, confirmed."
+- The Check Setup window shows a shield-with-lock icon, not the generic folder seen earlier. All four lines in it had a tick.
+- **Not shown by this run:** the erase path of the guided start; the Yubico Authenticator notice (nothing about it was printed, so the app was presumably not open); the four fixes in section 3b in the situations they were written for.
+
+**Changed afterwards, at the owner's request (he has low vision and could not pick the icon out of a full menu bar):** the menu-bar icon is larger and heavier, and coloured by state: green when armed, amber when a key is in but the guard is not armed or a lock is under way, red when the lock cannot be relied on, and uncoloured when no paired key is in. Three tests fix the rule that green means armed and nothing else. The drawing code runs only on macOS and has not been seen on a screen yet.
+
 ## 4. Not yet run by anyone
 
 Each line is a claim the code makes that no test or person has confirmed. Cheapest test first.

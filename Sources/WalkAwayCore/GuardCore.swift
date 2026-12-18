@@ -75,6 +75,18 @@ public enum Effect: Equatable, Sendable {
 }
 
 /// What the menu bar and `--status` show. Ordered by what the user most needs to know.
+/// What the menu-bar icon's colour says. See `DisplayState.tint`.
+public enum StatusTint: Equatable, Sendable {
+    /// Armed: pulling the key locks the Mac. Shown green.
+    case protecting
+    /// A key is in but the guard is not armed, or a lock is under way. Shown amber.
+    case attention
+    /// The lock itself cannot be relied on. Shown red.
+    case broken
+    /// No paired key is plugged in. Not armed, and nothing is wrong. No colour.
+    case resting
+}
+
 public enum DisplayState: Equatable, Sendable {
     case lockUnavailable
     case lockFailed
@@ -85,6 +97,18 @@ public enum DisplayState: Equatable, Sendable {
     case keyUnreadable
     case keyUnpaired
     case noKey
+
+    /// The colour group for the menu-bar icon. Colour is an extra cue on top of the icon's
+    /// shape and the word beside it, never the only one: many people cannot tell red from
+    /// green. The rule that matters is in the tests: green means armed and nothing else.
+    public var tint: StatusTint {
+        switch self {
+        case .armed: return .protecting
+        case .lockUnavailable, .lockFailed: return .broken
+        case .noKey: return .resting
+        case .locking, .checking, .awaitingUnlock, .keyUnreadable, .keyUnpaired: return .attention
+        }
+    }
 
     /// Stable machine-readable name used by `--status` and the state file.
     public var code: String {

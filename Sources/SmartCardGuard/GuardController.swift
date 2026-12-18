@@ -263,14 +263,31 @@ final class GuardController: NSObject {
         }
     }
 
+    private func menuBarColour(for tint: StatusTint) -> NSColor? {
+        switch tint {
+        case .protecting: return .systemGreen
+        case .attention: return .systemOrange
+        case .broken: return .systemRed
+        case .resting: return nil
+        }
+    }
+
     /// Brings the menu bar and the state file in line with the core. Called after every event.
     private func refresh() {
         let state = core.display
         let shown = presentation(for: state)
 
         if let button = statusItem?.button {
-            if let image = NSImage(systemSymbolName: shown.symbol, accessibilityDescription: shown.headline) {
-                image.isTemplate = true
+            if let base = NSImage(systemSymbolName: shown.symbol, accessibilityDescription: shown.headline) {
+                // Larger and heavier than the system default so it can be found in a full menu
+                // bar, and coloured by state (asked for by the owner, who has low vision).
+                // Colour is an extra cue: the shape and the word beside it still carry the
+                // meaning. With no colour the icon is a template and follows the menu bar.
+                let size = NSImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
+                let colour = menuBarColour(for: state.tint)
+                let config = colour.map { size.applying(NSImage.SymbolConfiguration(hierarchicalColor: $0)) } ?? size
+                let image = base.withSymbolConfiguration(config) ?? base
+                image.isTemplate = (colour == nil)
                 button.image = image
                 button.title = shown.badge.isEmpty ? "" : " \(shown.badge)"
             } else {
