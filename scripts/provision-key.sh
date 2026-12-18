@@ -257,6 +257,16 @@ wait_for_guard_armed() {
     return 1
 }
 
+# Restarts the guard so it notices a new pairing at once, but ONLY if macOS already has it
+# running. A guard that macOS is not running was stopped by the person or by macOS (usually the
+# Login Items switch), and restarting it would get round that. It is left alone.
+restart_guard_if_running() {
+    local target
+    target="gui/$(id -u)/tech.it-help.smartcard-guard"
+    launchctl print "$target" >/dev/null 2>&1 || return 0
+    launchctl kickstart -k "$target" >/dev/null 2>&1 || true
+}
+
 # Success means THIS key's identity (argument 5) shows up among the account's pairings.
 # Counting pairings is not enough: an account can already have other keys paired.
 install_and_pair() {
@@ -299,7 +309,7 @@ install_and_pair() {
         echo "Paired. macOS now lists this key under your account."
         # The guard re-checks pairing only every 30 s once its first two minutes are up.
         # Restarting it makes it look now. (Seen on a real Mac: 32 s from pairing to armed.)
-        launchctl kickstart -k "gui/$(id -u)/tech.it-help.smartcard-guard" >/dev/null 2>&1 || true
+        restart_guard_if_running
         echo "Waiting for the guard to arm..."
         if wait_for_guard_armed; then
             PAIR_RESULT="armed"
@@ -309,7 +319,7 @@ install_and_pair() {
             echo "The guard has NOT ARMED yet. More on that at the end."
         fi
     elif [[ "$paired" -eq 2 ]]; then
-        launchctl kickstart -k "gui/$(id -u)/tech.it-help.smartcard-guard" >/dev/null 2>&1 || true
+        restart_guard_if_running
         echo "A new pairing was recorded, but this script could not work out this key's identity,"
         echo "so it CANNOT CONFIRM the pairing is for this key. The guard can: it only arms for"
         echo "a key that is paired with your account."

@@ -87,7 +87,7 @@ echo "sudo $*" >> "$STUB/log"
 exit 0
 STUB
 for tool in osascript open sleep; do printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/bin/$tool"; done
-printf '#!/usr/bin/env bash\necho "launchctl $*" >> "$STUB/log"\n' > "$WORK/bin/launchctl"
+printf '#!/usr/bin/env bash\necho "launchctl $*" >> "$STUB/log"\n[[ "$1" == "print" && "${STUB_GUARD_NOT_LOADED:-0}" == "1" ]] && exit 113\nexit 0\n' > "$WORK/bin/launchctl"
 printf '#!/usr/bin/env bash\necho 501\n' > "$WORK/bin/id-stub"
 printf '#!/usr/bin/env bash\necho "pbcopy" >> "$STUB/log"\ncat > "$STUB/clipboard"\ncat "$STUB/clipboard" >> "$STUB/clipboard-history"\necho "" >> "$STUB/clipboard-history"\n' > "$WORK/bin/pbcopy"
 printf '#!/usr/bin/env bash\ncat "$STUB/clipboard" 2>/dev/null\n' > "$WORK/bin/pbpaste"
@@ -375,6 +375,10 @@ check "two keys: touches neither" not_logged "piv"
 echo "27. The run reads cleanly: no tool chatter, one closing card"
 run tidy "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 11111111
 check "restarts the guard after pairing so it arms at once" before "sc_auth pairing_ui" "launchctl kickstart"
+STUB_GUARD_NOT_LOADED=1 STUB_GUARD_UNARMED=1 run tidy-stopped "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 11111111
+check "a guard macOS is not running is never restarted behind the person's back" not_logged "launchctl kickstart"
+check "and the card says it is not armed" says "PAIRED, BUT NOT ARMED YET"
+run tidy "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 11111111
 check "says the dialogs may not come in order" says "GO BY EACH DIALOG'S TITLE"
 check "names the recovery code and says PUK once in the step" says "Yubico calls it the PUK"
 check "try-it-now comes after the recovery code step" bash -c "[ \$(grep -n 'ONE THING LEFT' '$OUT' | cut -d: -f1) -lt \$(grep -n 'Try it now' '$OUT' | cut -d: -f1) ]"

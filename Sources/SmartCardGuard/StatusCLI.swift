@@ -23,9 +23,7 @@ func runStatusCLI(asJSON: Bool) -> Never {
 
     let saved = StateFile.read(home: home)
     let running = saved.map { processIsGuard(pid: $0.pid) } ?? false
-    // Only asked when the guard is not running: a running guard was plainly allowed to start,
-    // and sfltool can take seconds (on a CI machine it never answered at all).
-    let loginItem = running ? nil : guardLoginItemSwitch(uid: uid)
+    let loaded = guardIsLoadedInLaunchd(uid: uid)
 
     let state: String
     let summary: String
@@ -45,10 +43,8 @@ func runStatusCLI(asJSON: Bool) -> Never {
         let notLocking = "Pulling the key will NOT lock this Mac."
         if !installed {
             summary = "The walk-away guard is not installed for \(user). \(notLocking) To install it, run scripts/install.sh."
-        } else if loginItem == .off {
-            summary = "The walk-away guard is installed for \(user) but is SWITCHED OFF in Login Items, so macOS will not run it. \(notLocking) To turn it back on: open \(loginItemsWhere) and switch 'ithelp-smartcard-guard' on. It starts again at once."
         } else if startup == .off {
-            summary = "The walk-away guard is installed for \(user) but has been SWITCHED OFF, so macOS did not start it. \(notLocking) To turn it back on, run scripts/install.sh again."
+            summary = "The walk-away guard is installed for \(user) but was disabled with launchctl, so macOS did not start it. \(notLocking) To turn it back on, run: launchctl enable gui/\(uid)/\(guardLaunchLabel)  and then scripts/install.sh."
         } else {
             // Seen on macOS 27.3: switching the item off in Login Items stops the guard at once
             // and keeps it from starting, while launchd still lists it as enabled. So this is
@@ -70,8 +66,9 @@ func runStatusCLI(asJSON: Bool) -> Never {
         "installed": installed,
         // What launchd says, and only that. "no" does NOT mean the Login Items switch is on.
         "launchd_disabled": startup.map { $0 == .off ? "yes" : "no" } ?? "unknown",
-        // The switch in System Settings > General > Login Items, as `sfltool dumpbtm` lists it.
-        "login_item": running ? "not_checked" : (loginItem?.rawValue ?? "unknown"),
+        // Whether launchd has the job in this login session. Installed but not loaded means
+        // macOS or the person stopped it, usually with the switch in Login Items.
+        "launchd_loaded": loaded.map { $0 ? "yes" : "no" } ?? "unknown",
     ]
     if let saved, running {
         payload["agent_version"] = saved.version

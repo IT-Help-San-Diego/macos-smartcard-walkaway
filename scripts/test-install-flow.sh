@@ -32,6 +32,11 @@ case "$1" in
     print)
         # An old copy can take a moment to go: each look uses up one "still there" token.
         if [[ -s "$STUB/lingering" ]]; then sed -i '1d' "$STUB/lingering"; exit 0; fi
+        # The person switches it back on after a few looks.
+        if [[ -e "$STUB/returns" ]]; then
+            if [[ -s "$STUB/returns" ]]; then sed -i '1d' "$STUB/returns"; exit 1; fi
+            rm -f "$STUB/returns"; : > "$STUB/loaded"; : > "$STUB/running"
+        fi
         [[ -e "$STUB/loaded" ]] ;;
     print-disabled)
         echo "disabled services = {"
@@ -46,27 +51,9 @@ case "$1" in
 esac
 STUB
 printf '#!/usr/bin/env bash\necho "screenLock delay is immediate" >&2\n' > "$WORK/bin/sysadminctl"
-cat > "$WORK/bin/sfltool" <<'STUB'
-#!/usr/bin/env bash
-# Stand-in for `sfltool dumpbtm`, in the layout copied from a real Mac (macOS 27.3).
-# STUB_BTM: on, off, absent, odd, hang, or "on-then-off" (on for the first look, off after).
-echo "sfltool $*" >> "$STUB/log"
-state="${STUB_BTM:-absent}"
-if [[ "$state" == "on-then-off" ]]; then
-    if [[ -e "$STUB/btm-looked" ]]; then state=off; else state=on; : > "$STUB/btm-looked"; fi
-fi
-[[ "$state" == "hang" ]] && exec /bin/sleep 30
-record() { # <name> <disposition> <identifier>
-    printf '\n #%s:\n                 UUID: 0000\n                 Name: %s\n          Disposition: %s\n           Identifier: %s\n      Executable Path: x\n' "$4" "$1" "$2" "$3"
-}
-record osascript "[disabled, allowed, notified] (0xa)" "8.ai.example.other" 5
-case "$state" in
-    on)  record ithelp-smartcard-guard "[enabled, allowed, not notified] (0x3)" "8.tech.it-help.smartcard-guard" 6 ;;
-    off) record ithelp-smartcard-guard "[disabled, allowed, notified] (0xa)" "8.tech.it-help.smartcard-guard" 6 ;;
-    odd) record ithelp-smartcard-guard "[paused] (0x9)" "8.tech.it-help.smartcard-guard" 6 ;;
-esac
-record osascript "[enabled, allowed, notified] (0xb)" "8.ai.example.another" 7
-STUB
+# This project must never run sfltool: it asks for administrator rights each time (seen on a
+# real Mac as "Allow administrator access for sfltool?"). The stand-in only records being called.
+printf '#!/usr/bin/env bash\necho "sfltool $*" >> "$STUB/log"\n' > "$WORK/bin/sfltool"
 for tool in codesign plutil; do printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/bin/$tool"; done
 printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/bin/sleep"
 chmod +x "$WORK/bin/"* "$WORK/built/ithelp-smartcard-guard"
@@ -75,6 +62,13 @@ export STUB_BUILT="$WORK/built"
 run() { # run <name>   (extra environment comes from the caller)
     export STUB="$WORK/run-$1"; mkdir -p "$STUB/home"; : > "$STUB/log"
     [[ -n "${STUB_LINGER:-}" ]] && { : > "$STUB/loaded"; seq 1 "$STUB_LINGER" > "$STUB/lingering"; }
+    if [[ -n "${STUB_PREINSTALLED:-}" ]]; then
+        mkdir -p "$STUB/home/Library/LaunchAgents" "$STUB/home/.local/libexec"
+        echo "old plist" > "$STUB/home/Library/LaunchAgents/tech.it-help.smartcard-guard.plist"
+        echo "old copy" > "$STUB/home/.local/libexec/ithelp-smartcard-guard"
+        [[ -n "${STUB_PRELOADED:-}" ]] && { : > "$STUB/loaded"; : > "$STUB/running"; }
+        [[ -n "${STUB_RETURNS_AFTER:-}" ]] && seq 1 "$STUB_RETURNS_AFTER" > "$STUB/returns"
+    fi
     OUT="$STUB/out"; LOG="$STUB/log"
     env HOME="$STUB/home" PATH="$WORK/bin:$PATH" bash "$REPO/scripts/install.sh" > "$OUT" 2>&1
     CODE=$?
@@ -114,43 +108,44 @@ check "points at Login Items" says "Login Items & Extensions"
 check "says only the person can flip that switch" says "will not do it for you"
 check "never claims it is done" bash -c "! grep -q '^DONE' '$OUT'"
 
-echo "5. It had been switched off, and the person runs the installer again"
-STUB_DISABLED=1 run wasoff
-check "says it had been switched off and is being switched back on" says "had been switched off"
-check "enables it" logged "launchctl enable gui/"
-check "ends armed" says "DONE. The guard is running and ARMED"
-run neveroff
-check "says nothing about switching back on when it never was off" bash -c "! grep -q 'had been switched off' '$OUT'"
-
-echo "6. As a step of provision-key.sh it never says DONE"
+echo "5. As a step of provision-key.sh it never says DONE"
 WALKAWAY_NESTED=1 run nested
 check "succeeds" test "$CODE" -eq 0
 check "no DONE" bash -c "! grep -q 'DONE' '$OUT'"
 check "says the guard is running" says "The guard is running"
 
-echo "7. Switched OFF in Login Items: the installer does not override it (seen on a real Mac)"
-STUB_BTM=off run switchedoff
+echo "6. Installed before, but macOS is not running it (what a switched-off Login Item looks like)"
+STUB_PREINSTALLED=1 run stopped
 check "exits with an error" test "$CODE" -ne 0
-check "says it stopped and why" says "STOPPED: 'ithelp-smartcard-guard' is switched OFF"
-check "says it will not override the switch" says "will not override that"
-check "never asks macOS to start the guard" not_logged "launchctl bootstrap\|launchctl load\|launchctl enable"
-check "never stops a running copy either" not_logged "launchctl bootout"
-check "installs nothing" test ! -e "$STUB/home/.local/libexec/ithelp-smartcard-guard"
+check "says macOS is not running it" says "installed, but macOS is not running it"
+check "points at Login Items" says "Login Items & Extensions"
+check "says it will not get round the switch" says "will not get round that switch"
+check "never asks macOS to start the guard" not_logged "launchctl bootstrap\\|launchctl load\\|launchctl enable\\|launchctl kickstart"
+check "does not replace the installed program" grep -q "old copy" "$STUB/home/.local/libexec/ithelp-smartcard-guard"
+check "says nothing was changed" says "nothing was changed"
 check "never claims it is done" bash -c "! grep -q '^DONE' '$OUT'"
 
-echo "8. Listed as on, or not listed yet, or unreadable: the installer carries on"
-STUB_BTM=on run listedon
-check "listed as on: ends armed" says "DONE. The guard is running and ARMED"
-STUB_BTM=odd run listedodd
-check "a word it does not know is not read as off" says "DONE. The guard is running and ARMED"
-STUB_BTM=hang run btmhang
-check "a tool that never answers does not hang the installer" says "DONE. The guard is running and ARMED"
+echo "7. The person switches it back on while the installer waits"
+STUB_PREINSTALLED=1 STUB_RETURNS_AFTER=4 run comesback
+check "succeeds" test "$CODE" -eq 0
+check "says it is running again" says "It is running again"
+check "then installs the new copy" bash -c "! grep -q 'old copy' '$STUB/home/.local/libexec/ithelp-smartcard-guard'"
+check "ends armed" says "DONE. The guard is running and ARMED"
 
-echo "9. Running now but listed as off afterwards: says it will not survive the next login"
-STUB_BTM=on-then-off run offafter
+echo "8. Installed and running: an ordinary update"
+STUB_PREINSTALLED=1 STUB_PRELOADED=1 run update
+check "succeeds without waiting" bash -c "! grep -q 'macOS is not running it' '$OUT'"
+check "ends armed" says "DONE. The guard is running and ARMED"
+
+echo "9. Disabled with launchctl: says how to undo it, and does not undo it"
+STUB_PREINSTALLED=1 STUB_DISABLED=1 run launchdoff
 check "exits with an error" test "$CODE" -ne 0
-check "warns it will not start at the next login" says "will NOT start the next time you log in"
-check "never claims it is done" bash -c "! grep -q '^DONE' '$OUT'"
+check "gives the command to enable it" says "launchctl enable gui/"
+check "does not run that command itself" not_logged "launchctl enable"
+
+echo "10. Nothing in any run asked for administrator rights"
+check "sfltool was never run" bash -c "! grep -rq '^sfltool' '$WORK'/run-*/log"
+check "the scripts and the guard do not mention running it" bash -c "! grep -rn 'sfltool' '$REPO/scripts/install.sh' '$REPO/scripts/provision-key.sh' '$REPO/scripts/uninstall.sh' '$REPO/Sources/SmartCardGuard' | grep -v '^.*//' "
 
 echo ""
 if [[ "$FAILED" -eq 0 ]]; then echo "install.sh: all flow checks passed."; else echo "install.sh: FLOW CHECKS FAILED."; exit 1; fi

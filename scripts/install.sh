@@ -27,35 +27,6 @@ guard_is_switched_off() {
     launchctl print-disabled "$DOMAIN" 2>/dev/null | grep -Eq "\"$LABEL\" => (disabled|true)"
 }
 
-# The switch in Login Items, as `sfltool dumpbtm` lists it: on, off, absent (never registered)
-# or unknown. Seen on a real Mac: with this switch OFF, an earlier version of this installer
-# started the guard anyway and said DONE. That overrode the person's own setting, so this is
-# now read before anything is touched. sfltool gets 3 seconds: on one machine it never answered.
-login_item_state() {
-    local tmp pid waited=0
-    tmp="$(mktemp)"
-    ( sfltool dumpbtm > "$tmp" 2>/dev/null </dev/null ) &
-    pid=$!
-    while kill -0 "$pid" 2>/dev/null; do
-        if [[ "$waited" -ge 6 ]]; then kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -f "$tmp"; echo unknown; return; fi
-        sleep 0.5; waited=$((waited + 1))
-    done
-    if ! wait "$pid" || [[ ! -s "$tmp" ]]; then rm -f "$tmp"; echo unknown; return; fi
-    awk -v want="$LABEL" '
-        /^[[:space:]]*#/ { disp = "" }
-        /Disposition:/   { disp = $0 }
-        /Identifier:/    {
-            id = $NF
-            if (id == want || (length(id) > length(want) && substr(id, length(id) - length(want)) == "." want)) {
-                found = 1
-                if (disp ~ /\[enabled/) on++; else if (disp ~ /\[disabled/) off++; else odd++
-            }
-        }
-        END { if (!found) print "absent"; else if (odd || (on && off)) print "unknown"; else if (off) print "off"; else print "on" }
-    ' "$tmp"
-    rm -f "$tmp"
-}
-
 MENUBAR_ARG=""
 if [[ "${1:-}" == "--no-menubar" ]]; then
     MENUBAR_ARG=$'        <string>--no-menubar</string>\n'
@@ -70,16 +41,44 @@ else
 fi
 note() { printf '      %s\n' "$1"; }
 
-if [[ "$(login_item_state)" == "off" ]]; then
+# Do not start a guard that has been switched off.
+#
+# This guard is set to be kept running, so while you are logged in at the Mac launchd always
+# has it loaded. If its start-up file is installed and launchd does NOT have it loaded, then
+# macOS, or you, stopped it. The usual way is the switch in Login Items. An earlier version of
+# this installer started the guard anyway in that state and said DONE (found on a real Mac);
+# asking launchd to start it gets round that switch for the current login only.
+#
+# macOS gives no way to read that switch without asking for administrator rights, so this
+# does not read it. It notices the stopped guard, says so, and waits for you.
+if [[ -e "$PLIST_PATH" ]] && ! guard_is_loaded; then
     echo ""
-    echo "STOPPED: 'ithelp-smartcard-guard' is switched OFF in"
+    echo "The walk-away guard is installed, but macOS is not running it."
+    if guard_is_switched_off; then
+        echo "It was disabled with launchctl. If you want it back, run this, then install.sh again:"
+        echo "  launchctl enable $DOMAIN/$LABEL"
+        echo "Nothing was changed."
+        exit 1
+    fi
+    echo "The usual reason: 'ithelp-smartcard-guard' is switched OFF in"
     echo "  $LOGIN_ITEMS"
-    echo "You, someone else, or macOS switched it off. This installer will not override that"
-    echo "switch: it is yours. Nothing was changed."
+    echo "This installer will not get round that switch. It is yours."
     echo ""
-    echo "If you want the guard: switch it ON there, then run this again."
-    echo "Until then, pulling your key will NOT lock this Mac."
-    exit 1
+    echo "If you want the guard: switch it ON there now. It starts within a few seconds and"
+    echo "this installer carries on by itself. Waiting up to 2 minutes..."
+    BACK=0
+    for _ in $(seq 1 60); do
+        if guard_is_loaded; then BACK=1; break; fi
+        sleep 2
+    done
+    if [[ "$BACK" -ne 1 ]]; then
+        echo ""
+        echo "STOPPED: the guard is still not running, so nothing was changed."
+        echo "Pulling your key will NOT lock this Mac. Switch it on and run install.sh again."
+        echo "(If you are connected from another computer, run this at the Mac itself.)"
+        exit 1
+    fi
+    echo "It is running again. Carrying on."
 fi
 
 step 1 "Building the guard on this Mac (about a minute the first time)..."
@@ -99,8 +98,6 @@ BUILT="$(cd "$REPO_ROOT" && swift build -c release --show-bin-path)/ithelp-smart
 mkdir -p "$BIN_DIR" "$PLIST_DIR" "$HOME/Library/Logs"
 
 step 2 "Stopping any earlier copy and installing the new one..."
-WAS_SWITCHED_OFF=0
-guard_is_switched_off && WAS_SWITCHED_OFF=1
 # bootout returns before the old copy has fully gone, and starting the new one too soon fails,
 # so wait until launchd no longer lists it.
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
@@ -152,11 +149,6 @@ ${MENUBAR_ARG}    </array>
 </plist>
 EOF
 plutil -lint "$PLIST_PATH" >/dev/null
-if [[ "$WAS_SWITCHED_OFF" -eq 1 ]]; then
-    note "This guard had been switched off. Installing it is you asking for it, so it is"
-    note "switched back on now."
-fi
-launchctl enable "$DOMAIN/$LABEL" 2>/dev/null || true
 STARTED=0
 START_ERROR=""
 for _ in 1 2 3; do
@@ -181,15 +173,6 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     [[ -n "$STATE" && "$STATE" != "AGENT_NOT_RUNNING" && "$STATE" != "UNARMED_CHECKING_KEY" ]] && break
     sleep 1
 done
-
-# The guard can be running now and still be barred from starting at the next login.
-if [[ "$STATE" != "AGENT_NOT_RUNNING" && -n "$STATE" && "$(login_item_state)" == "off" ]]; then
-    echo ""
-    echo "WARNING: the guard is running now, but macOS lists 'ithelp-smartcard-guard' as switched"
-    echo "OFF in $LOGIN_ITEMS."
-    echo "It will NOT start the next time you log in or restart. Switch it on there to keep it."
-    exit 1
-fi
 
 # As a step of provision-key.sh this is not the end, so it must not say DONE (a real
 # first run showed "DONE." at step 7 of 8). One line, and the caller carries on.

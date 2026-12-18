@@ -91,65 +91,59 @@ question is: **is the fix complete, and is there a sibling bug of the same kind?
 8. After a wipe the owner answered "yes, filed" because an entry existed, without pasting the
    new code. Fix: wording, and the question now asks whether the code was pasted.
 9. `--status` printed `startup_switch: on` while the guard was switched off in Login Items.
-   Fix: the field is `launchd_disabled`; a second field `login_item` is read from
-   `sfltool dumpbtm`.
+   Fix: the field is `launchd_disabled`, and `launchd_loaded` was added.
 
 ---
 
-## 4. The open problem. This is the most valuable thing to work on.
+## 4. The most recent defect. Check the fix hardest here.
 
-**Observed on the test machine on 17 Dec 2026, at commit `e6918f7`:**
+**Observed on the test machine on 17 Dec 2026 (details in VERIFICATION.md section 3):**
 
 1. The owner switched `ithelp-smartcard-guard` OFF in System Settings > General > Login Items
-   & Extensions. macOS stopped the guard at once (the Settings row said "Not running in
-   background", the menu-bar shield disappeared).
-2. With the switch still OFF, the owner ran `./scripts/install.sh`.
-3. A Touch ID prompt appeared for about a second and went away by itself before he touched it.
-4. The installer finished with `DONE. The guard is running and ARMED`. It printed nothing
-   about the switch.
+   & Extensions. macOS stopped the guard at once.
+2. With the switch still OFF he ran `./scripts/install.sh`. It started the guard and printed
+   `DONE. The guard is running and ARMED`. System Settings then showed the switch OFF with
+   "Running in background" beneath it. So `launchctl bootstrap` gets round that switch for the
+   current login session. The README promised the project would never do that.
+3. A first attempt at a fix read the switch with `sfltool dumpbtm`. Two things were wrong
+   with it. First, it assumed "off" is printed as `[disabled, ...]`; this Mac prints
+   `Disposition: [enabled, disallowed, notified] (0x9)`, so the check read "on" and the
+   installer overrode the switch a second time. Second, `sfltool dumpbtm` puts up
+   "Allow administrator access for sfltool?" every time it is run, so the installer and
+   `--status` were asking the user for administrator rights, three times per install.
 
-So the installer started a guard that the user had switched off, and said nothing. That is
-the opposite of what the README promises ("Only you can turn it back on; this project
-deliberately does not").
+**Current design (check `git log` for the commit after `c1d5a92`):**
 
-**What is not known:**
+- Nothing in the product runs `sfltool`. CI and `scripts/test-install-flow.sh` fail if it
+  returns.
+- `install.sh` does not try to read the switch. The guard's launchd job has `KeepAlive`, so
+  while the user is logged in at the console launchd always has it loaded. If the start-up
+  file exists and `launchctl print gui/<uid>/<label>` fails, the guard was stopped by macOS or
+  by the person. The installer then starts nothing, says the usual cause is the Login Items
+  switch, waits up to two minutes for the job to come back, and otherwise stops with nothing
+  changed.
+- `--status` reports `launchd_loaded` (yes / no / unknown) and `launchd_disabled`.
 
-- Whether the Login Items switch is now ON (the installer's `launchctl enable` / `bootstrap`
-  re-registered the item and macOS re-enabled it), or still OFF (the guard was started for
-  this login session only and will not start at the next login). Another project's write-up
-  says `launchctl bootstrap` "bypasses BTM for the running session" and that at the next boot
-  the switch wins. That is a third party's observation, not Apple's documentation.
-- What the Touch ID prompt was, which process asked for it, and why it went away.
-- What `sfltool dumpbtm` prints for this item when the switch is OFF. The code assumes
-  `Disposition: [disabled, ...]`, which comes from other people's reports. The only output
-  captured on this Mac is the ON case:
-  `Disposition: [enabled, allowed, not notified] (0x3)` under
-  `Identifier: 8.tech.it-help.smartcard-guard`.
+**What to attack:**
 
-**What was changed in response (commit after `e6918f7`, check `git log`):** `install.sh` now
-calls `login_item_state` (reads `sfltool dumpbtm`) before doing anything. If the item is listed
-as off it stops, changes nothing, and tells the person to switch it on. After starting the
-guard it reads the state again and warns if the guard is running but listed as off. This is
-tested only against a stand-in `sfltool` in `scripts/test-install-flow.sh`.
-
-**What the reviewer can do about it (read-only):**
-
-- Run the commands in section 6 and report the exact output of `sfltool dumpbtm` for this
-  item, and of `launchctl print gui/$(id -u)/tech.it-help.smartcard-guard`.
-- Read `login_item_state` in `scripts/install.sh` and `loginItemSwitch(fromDumpBTM:...)` in
-  `Sources/WalkAwayCore/StartupSwitch.swift`. They parse the same output two different ways
-  (awk and Swift). **Find an input on which they disagree.** The Swift one honours per-user
-  sections; the awk one does not.
-- Check the macOS unified log for what happened at the time of the install, for example:
-  `log show --last 2h --predicate 'subsystem == "com.apple.backgroundtaskmanagement"' --style compact | grep -i smartcard-guard | tail -40`
-  and report what it says about the item's disposition and about any authorization request.
-- Say whether stopping the installer when the item is off is the right behaviour, or whether
-  there is a supported way to ASK the user (not override them) that the project is missing.
-
-The owner will do the parts that need System Settings (switching the item off and on) and will
-relay the outputs.
-
----
+- **Is the inference sound?** Find a state in which the start-up file exists, launchd does
+  not have the job loaded, and the cause is NOT a deliberate off switch, so that the installer
+  wrongly refuses. Candidates: an SSH session with no GUI domain, fast user switching, a guard
+  that crashed and is being throttled, a first login after a macOS update, Safe Mode.
+- **Is there a state the check misses?** One is known and documented: the guard running
+  although the switch is off (the state the two buggy runs left behind). Are there others?
+- **Does anything else in the product start the guard?** `provision-key.sh` calls
+  `launchctl kickstart -k` after pairing. With the switch off, does kickstart also get round
+  it? Read the code path: can it be reached when the installer refused?
+- **Does anything still ask for administrator rights?** Search for `sudo`, `osascript`,
+  `security authorizationdb`, `sfltool`, and any `Process` launch in the Swift sources. The
+  only intended `sudo` is `killall ctkd` in `make_macos_reread_key`, which is explained to the
+  user first.
+- **Read-only evidence from the test machine** (the owner may need to approve an
+  administrator prompt for the first command; do not approve it yourself):
+  `sfltool dumpbtm | grep -B3 -A12 smartcard-guard`,
+  `launchctl print gui/$(id -u)/tech.it-help.smartcard-guard | head -40`,
+  `log show --last 3h --predicate 'subsystem == "com.apple.backgroundtaskmanagement"' --style compact | grep -i smartcard-guard | tail -40`.
 
 ## 5. Where else to attack, in priority order
 
@@ -181,14 +175,14 @@ after that is tested against stand-ins only. Look hardest at:
 
 ### 5.2 `scripts/install.sh`
 
-- The new `login_item_state` function (section 4).
+- The "installed but not loaded" check at the top (section 4).
 - The `bootout` / wait / `enable` / `bootstrap` / fall back to `load -w` sequence. It replaced
   a plain `launchctl load -w` that had worked on this Mac five times. It has now run once on
   real hardware. Look for a state in which the new sequence leaves the guard not running where
   the old one would have started it.
-- The `launchctl enable` call: it clears launchd's disabled override. The project's stated
-  rule is that running the installer is the person asking for the guard, so this is allowed
-  and announced. Is the announcement shown in every case where it applies?
+- The fall-back `launchctl load -w` clears launchd's disabled override. It is reached only
+  when `bootstrap` fails three times. Can it be reached in a state where the user had
+  deliberately disabled the job?
 - Exit codes: `provision-key.sh` runs it with `WALKAWAY_NESTED=1` and carries on if it fails.
   Is every failure path one where carrying on to pairing is safe?
 
@@ -196,9 +190,8 @@ after that is tested against stand-ins only. Look hardest at:
 
 - Anything else that can run off the main thread: timers (`Task.sleep`), the
   `DistributedNotificationCenter` and `NSWorkspace` observers, the lock call, `Process` runs.
-- `guardLoginItemSwitch`: it runs `/usr/bin/sfltool` with a 3 second watchdog. If the watchdog
-  fires, `readDataToEndOfFile` should return because the pipe closes. Confirm. On a CI machine
-  `sfltool` never answered.
+- `guardIsLoadedInLaunchd` and `guardStartupSwitch` each run `/bin/launchctl` with no time
+  limit. Can either hang `--status`?
 - `--copy-secret`: reads standard input, writes the pasteboard with
   `prepareForNewContents(with: .currentHostOnly)` and the `org.nspasteboard.ConcealedType`
   marker. Any way this leaves the secret somewhere it should not be?
@@ -257,7 +250,6 @@ tail -60 ~/Library/Logs/ithelp-smartcard-guard.log
 
 sc_auth identities
 sc_auth list -u "$(whoami)"
-sfltool dumpbtm | grep -B3 -A12 smartcard-guard
 launchctl print "gui/$(id -u)/tech.it-help.smartcard-guard" | head -40
 launchctl print-disabled "gui/$(id -u)" | grep -i smartcard
 plutil -p ~/Library/LaunchAgents/tech.it-help.smartcard-guard.plist
@@ -280,7 +272,7 @@ For each finding:
 
 ```
 ID:        F1
-Where:     scripts/install.sh, lines 40-52 (function login_item_state)
+Where:     scripts/install.sh, lines 30-60 (the "installed but not loaded" check)
 What:      one or two sentences
 Evidence:  the exact command you ran and the exact output, or the exact lines of code
 Severity:  could unlock or fail to lock / could change a key or a setting wrongly /

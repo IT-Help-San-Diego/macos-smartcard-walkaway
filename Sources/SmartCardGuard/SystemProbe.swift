@@ -176,26 +176,18 @@ func guardStartupSwitch(uid: uid_t) -> StartupSwitch? {
     return startupSwitch(fromPrintDisabled: String(decoding: data, as: UTF8.self), label: guardLaunchLabel)
 }
 
-/// The Login Items switch for the guard, read from `sfltool dumpbtm`, or nil if the tool could
-/// not be run, took too long, or printed something this code does not understand.
-/// On macOS 27.3 this is the only place the switch's state was found.
-func guardLoginItemSwitch(uid: uid_t) -> StartupSwitch? {
+/// Whether launchd has the guard loaded in `uid`'s login session, or nil if launchctl could not
+/// be run. The guard is kept alive, so "installed but not loaded" means macOS or the person
+/// stopped it; the usual way is the switch in Login Items.
+func guardIsLoadedInLaunchd(uid: uid_t) -> Bool? {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/sfltool")
-    process.arguments = ["dumpbtm"]
-    let pipe = Pipe()
-    process.standardOutput = pipe
+    process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    process.arguments = ["print", "gui/\(uid)/\(guardLaunchLabel)"]
+    process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
-    process.standardInput = FileHandle.nullDevice   // never sit waiting for someone to type
     do { try process.run() } catch { return nil }
-    // If it wants something it cannot have (a password, say), do not hang the status command.
-    let watchdog = DispatchWorkItem { if process.isRunning { process.terminate() } }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 3, execute: watchdog)
-    let data = pipe.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
-    watchdog.cancel()
-    guard process.terminationStatus == 0 else { return nil }
-    return loginItemSwitch(fromDumpBTM: String(decoding: data, as: UTF8.self), label: guardLaunchLabel, uid: uid)
+    return process.terminationStatus == 0
 }
 
 /// The user logged in at the console, for when `--status` is run by root (MDM agents).
