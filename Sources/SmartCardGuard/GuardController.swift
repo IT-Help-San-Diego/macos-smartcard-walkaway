@@ -444,10 +444,16 @@ final class GuardController: NSObject {
         let start = launchdStartCommand(uid: getuid(), label: guardLaunchLabel)
         let choice = ask(
             title: "Quit the Walk-Away Guard?",
-            text: "While it is quit, pulling your key will NOT lock this Mac.\n\nIt starts again by itself the next time you log in. To start it sooner, run this in Terminal:\n\n\(start)\n\nTouch ID and your Mac login password keep working as always.",
+            text: "While it is quit, pulling your key will NOT lock this Mac.\n\nIt starts again by itself the next time you log in. To start it sooner, paste this into Terminal:\n\n\(start)\n\nYou do not need to type it: choosing Quit Guard copies it to your clipboard.\n\nTouch ID and your Mac login password keep working as always.",
             style: .warning,
-            buttons: ["Cancel", "Quit Guard"])
+            buttons: ["Cancel", "Quit Guard"],
+            defaultButton: 0)
         guard choice == 1 else { return }
+        // Seen on a real Mac (18 Dec 2026): the dialog breaks the command across two lines in
+        // the middle of a word, and its text cannot be selected. Nobody should have to retype it.
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(start, forType: .string)
         Log.write("Quit from the menu by the person at this Mac. Pulling the key will NOT lock until the guard is started again.")
         if var record = lastWritten {
             record.state = quitFromMenuState
@@ -470,7 +476,12 @@ final class GuardController: NSObject {
 
     /// Shows a dialog without blocking the event that asked for it. Returns the index of the
     /// button pressed, or nil if another dialog of ours was already up.
-    private func ask(title: String, text: String, style: NSAlert.Style = .informational, buttons: [String]) -> Int? {
+    ///
+    /// `defaultButton` names the button that Return presses and that macOS highlights. It is
+    /// needed when the safe choice is titled "Cancel": macOS gives a button with that title
+    /// the Escape key and, as seen on a real Mac (18 Dec 2026), then highlights no button.
+    private func ask(title: String, text: String, style: NSAlert.Style = .informational, buttons: [String],
+                     defaultButton: Int? = nil) -> Int? {
         guard !alertShowing else { return nil }
         alertShowing = true
         defer { alertShowing = false }
@@ -487,6 +498,12 @@ final class GuardController: NSObject {
         }
         for button in buttons {
             alert.addButton(withTitle: button)
+        }
+        if let index = defaultButton, alert.buttons.indices.contains(index) {
+            for (position, button) in alert.buttons.enumerated() where position != index && button.keyEquivalent == "\r" {
+                button.keyEquivalent = ""
+            }
+            alert.buttons[index].keyEquivalent = "\r"
         }
         return alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
     }

@@ -312,14 +312,25 @@ This is the fix for known weakness 11 as it stood up to 0.3.2: a key un-paired w
 - What the 30 s look costs. It is one certificate query and one Open Directory query per armed key. The unarmed look has done the same since 0.2; idle CPU has not been measured with the armed one.
 - The log line for an armed key behind the lock screen: each lock that lasts over 30 s will add one "certificates not readable yet" line. Expected from the code, not seen.
 
+## 3g. After the 0.4.0 release (18 Dec 2026)
+
+**Seen on the owner's Mac on 0.4.0 from `main` (`74a6696`; terminal output, guard log and a screenshot read directly):**
+
+- `install.sh` on `main` printed `Installed ithelp-smartcard-guard 0.4.0` and `--status` gave `ARMED`, `agent_version: 0.4.0`.
+- **"Re-scan Keys" with the key armed and paired.** The log has `Re-scan requested from the menu.` at 19:11:03.248 and nothing after it; the owner states the menu bar stayed `ARMED`. This shows a re-scan of a paired, armed key does no harm. It does not show a re-scan catching an un-paired key.
+- **The Quit dialog.** The wording is as written. Two faults were visible. Neither button was highlighted, although the author had told the owner that Cancel would be: macOS gives a button titled "Cancel" the Escape key, and with Cancel first no button was left as the default. And the start command was broken across two lines in the middle of a word (`gui/501/tech.it-` / `help.smartcard-guard`), in text that cannot be selected or copied.
+
+**Changed in 0.4.1, in response:** Cancel is set as the default button explicitly, and choosing Quit Guard copies the start command to the clipboard; the dialog says so. Only the dialog changed. This code compiles only on macOS and has not been seen on a screen. Why no button was highlighted is the author's reading of Apple's `NSAlert` behaviour, not something checked against Apple's documentation; the screenshot after the change is the test.
+
 ## 4. Not yet run by anyone
 
 Each line is a claim the code makes that no test or person has confirmed. Cheapest test first.
 
 | Not established | Test |
 |---|---|
-| The red menu-bar states (`Lock off`, `Check lock`), the amber `Locking` state, the welcome dialog, the lock-not-confirmed dialog, and the wording of the Quit dialog. Seen so far: green `Armed`, plain `No key`, amber `Unarmed` and amber `Checking` (section 3f), and the Check Setup window | Take a screenshot of the Quit dialog; the red states cannot be forced safely |
-| "Re-scan Keys" on an armed key (0.4.0), and the time from an un-pair to `Unarmed` measured to the second | Note the clock second when the un-pair returns; choose Re-scan Keys with an armed key and read the log |
+| The red menu-bar states (`Lock off`, `Check lock`), the amber `Locking` state, the welcome dialog, and the lock-not-confirmed dialog. Seen so far: green `Armed`, plain `No key`, amber `Unarmed` and amber `Checking` (section 3f), the Check Setup window, and the 0.4.0 Quit dialog (section 3g) | The red states cannot be forced safely |
+| "Re-scan Keys" catching an un-paired armed key (0.4.0), and the time from an un-pair to `Unarmed` measured to the second | Note the clock second when the un-pair returns; un-pair, then choose Re-scan Keys at once and read the log |
+| The Quit dialog as changed in 0.4.1: Cancel highlighted, Return cancels, and the start command on the clipboard after Quit Guard | Open the dialog and take a screenshot; press Return; quit and paste into Terminal |
 | What happens when a lock is NOT confirmed. Every pull logged so far was confirmed, so the `Check lock` path has never run on a Mac | Cannot be forced safely; watch for it |
 | Sleep behaviour on real hardware (reported and unreported removals, dock re-enumeration on wake) | Sleep with the key in, pull it, wake; repeat docked; read the log |
 | The AES192 branch of `provision-key.sh` on a real key | Run it on a firmware 5.4+ key (a YubiKey 5C NFC with 5.8) |
