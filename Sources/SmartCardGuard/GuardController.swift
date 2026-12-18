@@ -7,6 +7,49 @@ import CryptoTokenKit
 import Foundation
 import WalkAwayCore
 
+/// The ring colour for a state: muted, and chosen for the bar it sits on. Full-strength
+/// system colours read as toy-like next to other apps' plain icons. No colour for "no key".
+private func ringColour(for tint: StatusTint, onDarkBar: Bool) -> NSColor {
+    func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> NSColor {
+        NSColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: 1)
+    }
+    switch tint {
+    case .protecting: return onDarkBar ? rgb(140, 199, 154) : rgb(38, 115, 72)
+    case .attention: return onDarkBar ? rgb(227, 166, 74) : rgb(150, 92, 0)
+    case .broken: return onDarkBar ? rgb(224, 115, 106) : rgb(176, 48, 40)
+    case .resting: return (onDarkBar ? NSColor.white : NSColor.black).withAlphaComponent(0.55)
+    }
+}
+
+/// The menu-bar picture: a ring in the state's colour around the state's symbol.
+/// Everything the drawing needs is passed in as plain values, so the block can run anywhere.
+private func ringImage(symbol: String, tint: StatusTint, side: CGFloat, onDarkBar: Bool) -> NSImage {
+    let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+        let ink = onDarkBar ? NSColor.white : NSColor.black
+        // Outline symbols sit better inside a ring than filled ones.
+        let name = symbol.hasSuffix(".fill") ? String(symbol.dropLast(5)) : symbol
+        let config = NSImage.SymbolConfiguration(pointSize: side * 0.5, weight: .semibold)
+        if let glyph = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config) {
+            let size = glyph.size
+            let target = NSRect(
+                x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
+                width: size.width, height: size.height)
+            glyph.draw(in: target)
+            ink.set()
+            target.fill(using: .sourceAtop)
+        }
+        let line: CGFloat = 1.5
+        let ring = NSBezierPath(ovalIn: rect.insetBy(dx: line / 2 + 0.25, dy: line / 2 + 0.25))
+        ring.lineWidth = line
+        ringColour(for: tint, onDarkBar: onDarkBar).setStroke()
+        ring.stroke()
+        return true
+    }
+    image.isTemplate = false
+    return image
+}
+
 /// The macOS side of the guard: it watches smart-card tokens, hands every event to `GuardCore`,
 /// carries out what the core decides, and keeps the menu bar and the state file truthful.
 /// It makes no lock decisions of its own.
@@ -284,55 +327,25 @@ final class GuardController: NSObject {
         }
     }
 
-    private func menuBarColour(for tint: StatusTint) -> NSColor? {
-        switch tint {
-        case .protecting: return .systemGreen
-        case .attention: return .systemOrange
-        case .broken: return .systemRed
-        case .resting: return nil
-        }
-    }
-
     /// Brings the menu bar and the state file in line with the core. Called after every event.
     private func refresh() {
         let state = core.display
         let shown = presentation(for: state)
 
         if let button = statusItem?.button {
-            let word: String
-            let colour = menuBarColour(for: state.tint)
-            if let base = NSImage(systemSymbolName: shown.symbol, accessibilityDescription: shown.headline) {
-                // As tall as the menu bar allows, so it stands beside other apps' full-height
-                // icons (asked for by the owner, who has low vision). Colour is an extra cue:
-                // the shape and the word still carry the meaning. With no colour the icon is
-                // a template and follows the menu bar.
-                let points = max(17, min(22, NSStatusBar.system.thickness - 3))
-                let size = NSImage.SymbolConfiguration(pointSize: points, weight: .bold)
-                // Two-part filled symbols (shield with lock, octagon with cross) get a solid
-                // coloured body and a white mark. Others are drawn in the one colour.
-                let paint: NSImage.SymbolConfiguration? = colour.map {
-                    shown.symbol.hasSuffix(".fill")
-                        ? NSImage.SymbolConfiguration(paletteColors: [.white, $0])
-                        : NSImage.SymbolConfiguration(hierarchicalColor: $0)
-                }
-                let config = paint.map { size.applying($0) } ?? size
-                let image = base.withSymbolConfiguration(config) ?? base
-                image.isTemplate = (colour == nil)
-                button.image = image
-                word = " \(state.menuWord) "
-            } else {
-                button.image = nil
-                word = " \(state.menuWord) "
-            }
-            // The word is always shown, bold, in the state's colour, and the whole item is
-            // outlined in that colour. A lone small shield was lost among other menu-bar items.
-            var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 15)]
-            if let colour { attributes[.foregroundColor] = colour }
-            button.attributedTitle = NSAttributedString(string: word, attributes: attributes)
-            button.wantsLayer = true
-            button.layer?.cornerRadius = 6
-            button.layer?.borderWidth = colour == nil ? 0 : 1.5
-            button.layer?.borderColor = colour?.cgColor
+            // A ring in the state's colour around a small symbol, then the word in the menu
+            // bar's own text colour. The ring is the only coloured thing, which keeps the item
+            // calm; it is as tall as the bar allows, which keeps it findable (the owner has
+            // low vision and chose this from a board of options). Shape and word still change
+            // with every state, so colour is never the only cue.
+            let onDarkBar = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let side = max(18, min(22, NSStatusBar.system.thickness - 2))
+            button.image = ringImage(symbol: shown.symbol, tint: state.tint, side: side, onDarkBar: onDarkBar)
+            button.image?.accessibilityDescription = shown.headline
+            button.attributedTitle = NSAttributedString(
+                string: " \(state.menuWord)",
+                attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold)])
+            button.layer?.borderWidth = 0
             button.toolTip = "Walk-Away Guard: \(shown.headline)"
         }
         stateMenuItem?.title = shown.headline

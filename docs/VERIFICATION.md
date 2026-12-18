@@ -239,6 +239,11 @@ The owner reports the screens came back both times. So the first request was los
 
 **A defect found by a failing CI run (`01c9e74`, 17 Dec 2026).** One installer check failed in CI after passing three times with the same code. The cause was in `install.sh`, not the test: `launchctl print-disabled ... | grep -q` under `set -o pipefail`. `grep -q` stops reading at the first match; if `launchctl` is still writing, it is killed, the pipeline counts as failed, and the installer reads that as "not disabled". So a guard disabled with `launchctl` could be missed, depending on timing. Fixed by collecting the output before searching it, in `install.sh` and in three places in `provision-key.sh` that had the same shape (two of them decide whether a key is paired). The test stand-in now prints a long list after the match; with that, the old form fails 13 checks on every run instead of occasionally. Not reproduced on a Mac. The failed run is left in the history.
 
+## 3d. After the 0.3.0 release (18 Dec 2026)
+
+- **Merge-day install.** The owner merged pull request #1 with a signed merge commit (`17040b7`), pushed a signed tag `v0.3.0`, and ran `install.sh` on `main`. It printed `Installed ithelp-smartcard-guard 0.3.0` and ended `ARMED` (terminal output read directly). GitHub reports the merge commit and the tag as verified (read through its API).
+- **Menu-bar item redrawn.** The owner judged the released item (bold word, full-strength green, thick outline) too loud beside other apps' icons, and chose a quieter design from a board of options: a ring in the state's colour around the symbol, with the word in the menu bar's own text colour. Same size as before. The ring colours are muted and differ for dark and light menu bars. The choice between the two is made when the item is redrawn, so a change of wallpaper may not show until the next state change. Drawn without being seen; compiles only on macOS.
+
 ## 4. Not yet run by anyone
 
 Each line is a claim the code makes that no test or person has confirmed. Cheapest test first.
