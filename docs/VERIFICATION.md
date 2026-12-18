@@ -163,7 +163,7 @@ The flow test cannot see whether the real `ykman` still prints anything after it
 
 ## 3b. Second independent review (17 Dec 2026, at `e17a654`)
 
-The same second agent (Hermes, this time on a local model, run by the owner on the same Mac) reviewed the branch at `e17a654` against `docs/REVIEW-BRIEF.md`. Its report is relayed. It says it changed nothing and ran only read-only commands. Its builds, test runs, link checks and live readings were not re-run by the author of this branch.
+The same second agent (Hermes, this time on a local model, run by the owner on the same Mac) reviewed the branch at `e17a654` against a written brief (`docs/REVIEW-BRIEF.md`, removed before release; it is in the history up to `c4ecc57`). Its report is relayed. It says it changed nothing and ran only read-only commands. Its builds, test runs, link checks and live readings were not re-run by the author of this branch.
 
 All four findings were checked against the code by reading the lines named, and all four were confirmed. None was reproduced on a Mac: each fix below is checked against stand-ins only.
 
@@ -245,12 +245,15 @@ Each line is a claim the code makes that no test or person has confirmed. Cheape
 
 | Not established | Test |
 |---|---|
-| The 0.3.0 menu bar, welcome dialog (shown once the guard is armed or no key is in), Check Setup dialog and lock-not-confirmed dialog look and behave as intended | Install the branch; click through the menu; pull the key once |
-| The lock is confirmed within 7 s (lock-state key or the system's lock notification), so a good lock is never reported as unconfirmed | Pull the key 10 times; the menu's last-lock line should say "confirmed" each time |
+| The amber, red and uncoloured menu-bar states; the welcome dialog; the lock-not-confirmed dialog; the wording of the Quit dialog. Only the green armed item and the Check Setup window have been seen | Unlock with the key out and look at the menu bar; unpair and re-plug for amber; take a screenshot of the Quit dialog |
+| What happens when a lock is NOT confirmed. Every pull logged so far was confirmed, so the `Check lock` path has never run on a Mac | Cannot be forced safely; watch for it |
 | Sleep behaviour on real hardware (reported and unreported removals, dock re-enumeration on wake) | Sleep with the key in, pull it, wake; repeat docked; read the log |
 | The AES192 branch of `provision-key.sh` on a real key | Run it on a firmware 5.4+ key (a YubiKey 5C NFC with 5.8) |
-| The new re-read step: does unplug and replug alone make macOS see new certificates, or is the service restart always needed? | Re-provision once and note which message the script prints |
-| Pull-to-lock, lock confirmation and sleep behaviour on the 0.3.0 build | Pull the key 10 times; sleep, pull, wake; read the menu's last-lock line |
+| That the guard starts by itself at the next login after being quit from its menu | Quit it, log out, log in, look for the menu-bar item |
+| The four fixes in section 3b, and the pipe fix, in the situations they were written for | `launchctl disable` the running guard, then run `install.sh`: it should stop and change nothing |
+| The third look for a dark display, at 9 s | Not reachable on purpose so far; watch the log for "still dark 9 s later" |
+| The erase path of the guided start at the current head (it last ran at `98cabdf`, before the guided start existed) | Needs a key whose smart-card side can be erased |
+| The key plugged straight into the Mac, or through a KVM switch. Every run so far went through one dock and extension cable | Pull and re-plug directly at the Mac; repeat through a KVM |
 | `--use-existing-piv` on a key that was set up elsewhere | A key with existing PIV certificates and a known PIN |
 | Filing the recovery code: the 1Password command-line save, and the guided route for Apple Passwords and Chrome | Run each choice once and check the entry exists |
 | `install.sh` on a Mac that has never had the guard | Fresh user account or a second Mac |
