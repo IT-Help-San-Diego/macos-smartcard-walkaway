@@ -221,7 +221,8 @@ check "it went through the guard's private-clipboard option" logged "guard --cop
 check "tells the person it is marked private" says "marked private"
 check "tells the person to leave the website empty" says "leave it empty"
 check "warns that an existing entry may hold a dead code" says "paste over the old code"
-check "asks whether the code was pasted, not just whether an entry exists" says "Did you PASTE the code"
+# (A prompt is only printed to a real terminal, so this one is checked in the script itself.)
+check "asks whether the code was pasted, not just whether an entry exists" grep -q "Did you PASTE the code" "$REPO/scripts/provision-key.sh"
 check "gives the serial as the user name" says "User name:       11111111"
 check "leaves the clipboard empty" test ! -s "$STUB/clipboard"
 STUB_OLD_GUARD=1 run filed-oldguard "$PIV_EMPTY" $'11111111\n\n\n\n2\ny\n' --serial 11111111
