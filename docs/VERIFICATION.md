@@ -21,7 +21,7 @@ Result at the time of writing: depth 5 (the CI default), 296,858 states, no viol
 
 **The check was itself checked.** Six bugs were planted one at a time (both v0.2.0 regressions among them); the exhaustive test produced a counterexample for each. A check that cannot fail proves nothing.
 
-**Lean 4 model with proofs for traces of any length** (`lean/WalkAwayCore.lean`, pinned to `leanprover/lean4:v4.33.0`). CI type-checks it with no errors or warnings, no `sorry`, and `#print axioms` on 13 theorems showing only Lean's standard `propext`, `Quot.sound` and `Classical.choice`.
+**Lean 4 model with proofs for traces of any length** (`lean/WalkAwayCore.lean`, pinned to `leanprover/lean4:v4.33.0`). CI type-checks it with no errors or warnings, no `sorry`, and `#print axioms` on 17 theorems showing only Lean's standard `propext`, `Quot.sound` and `Classical.choice`.
 
 The model mirrors `GuardCore.handle` one event at a time, including the order in which generation numbers are handed out. Proved:
 
@@ -32,6 +32,10 @@ The model mirrors `GuardCore.handle` one event at a time, including the order in
 | L1a | `pending_removal_has_locking_timer` | In every reachable state, every pending removal has a scheduled timer whose delivery emits a lock if the key is still absent and the screen unlocked. |
 | L1b | `owed_lock_is_never_dropped` | If a key is armed or has a pending removal, then over any trace in which it stays absent, the screen stays unlocked and nobody unlocks, either a lock is emitted or the key is still owed one. |
 | L1c | `wake_then_settle_locks` | After a wake, the settle timer that the wake schedules emits a lock for any owed key that is absent, even if its removal was never reported. |
+| L2a | `matched_answer_arms` | In any state, an answer of "matched" to a present key's current check arms it, whatever the guard had concluded about it before. |
+| L2b | `known_key_arms_while_unreadable` | A key already verified in this session arms even when its certificates cannot be read (re-insertion at the lock screen). |
+| L2c | `stale_answer_changes_nothing` | An answer to an earlier check of a key leaves the state exactly as it was. |
+| L2d | `recheck_covers_every_present_key` | After start, an unlock, or a re-scan (what the 30 s recheck delivers), every present key is armed or has a check in progress. No present key is left in a dead end. |
 
 L1b is the general form of "a stale retry cannot cancel a pending lock": no event of any kind can.
 
@@ -40,7 +44,7 @@ L1b is the general form of "a stale retry cannot cancel a pending lock": no even
 ### What this does not establish
 
 - **That a scheduled timer is delivered.** L1a to L1c say what happens when the timer fires. Delivering it is the macOS shell's job (`Task.sleep`), which is outside the model.
-- **L2 for all sequences.** "A present, readable paired key ends up armed" is checked by the bounded Swift search only.
+- **L2 as a timed, end-to-end statement.** "A present, readable paired key is armed within 100 s" is checked by the bounded Swift search only. Lean proves the pieces that need no clock (L2a to L2d). It does not prove that a check's answer arrives or that the recheck timer fires, because the model does not track verification requests or those timers. Two planted model bugs (a recheck that skips keys judged unpaired; a matched answer that does not arm) each broke a proof.
 - **Anything about time.** The Lean model has no durations. The 0.4 s, 5 s and 30 s figures are covered by the Swift tests.
 - **Agreement beyond the replayed traces.** The replay shows the model and the code agree on those 122,388 calls with two keys. It is evidence, not a proof of equivalence.
 - **What macOS does.** That `TKTokenWatcher` reports insertions, that removals while awake are reported, and that the lock call locks.

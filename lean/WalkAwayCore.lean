@@ -1422,6 +1422,115 @@ theorem lock_unavailable_never_locks (s : State) (ev : Event) (env : Env) (h : s
     (step s ev env).2 = false := by
   rw [step_unavailable ev env h]
 
+/-! ## L2: a present key is never left unchecked, and a matched answer arms it
+
+The Swift search checks "a present, readable, paired key is armed within 100 s". The model has
+no clock and does not track verification requests or retry timers, so that statement cannot be
+made here. What can be proved for every state and every sequence:
+
+* `matched_answer_arms`: an answer of `matched` to a key's current check arms it, whatever
+  its standing was (checking, awaiting unlock, unreadable, unpaired).
+* `known_key_arms_while_unreadable`: a key already verified in this session arms even when its
+  certificates cannot be read (the lock-screen case).
+* `stale_answer_changes_nothing`: an answer to an old check is ignored.
+* `recheck_covers_every_present_key`: after start, an unlock or a re-scan (which is what the
+  30 s recheck timer delivers), every present key is either armed or has a check in progress.
+  No present key is left sitting in a dead-end standing.
+
+Not proved: that the check's answer arrives, or that the timers fire. Those are the shell's. -/
+
+theorem matched_answer_arms (s : State) (env : Env) (id : TokenID) (g a p : Nat) (st : Standing)
+    (hla : s.lockAvailable = true) (hph : s.phase id = .unarmed g a p st) (hpr : env.present id = true) :
+    (step s (.verified id g .matched) env).1.phase id = .armed := by
+  simp [step, hla, stepVerified, hph, hpr, updateFn]
+
+theorem known_key_arms_while_unreadable (s : State) (env : Env) (id : TokenID) (g a p : Nat) (st : Standing)
+    (hla : s.lockAvailable = true) (hph : s.phase id = .unarmed g a p st) (hpr : env.present id = true)
+    (hk : s.knownPaired id = true) :
+    (step s (.verified id g .unreadable) env).1.phase id = .armed := by
+  simp [step, hla, stepVerified, hph, hpr, hk, updateFn]
+
+theorem stale_answer_changes_nothing (s : State) (env : Env) (id : TokenID) (g g' a p : Nat) (st : Standing)
+    (res : Verification) (hph : s.phase id = .unarmed g a p st) (hne : g ≠ g') :
+    (step s (.verified id g' res) env).1 = s := by
+  by_cases hla : s.lockAvailable = false
+  · simp [step, hla]
+  · simp [step, hla, stepVerified, hph, hne]
+
+theorem needsFreshCheck_false_iff (p : Phase) :
+    needsFreshCheck p = false ↔ p = .armed ∨ ∃ g a n, p = .unarmed g a n .checking := by
+  cases p with
+  | none => simp [needsFreshCheck]
+  | armed => simp [needsFreshCheck]
+  | unarmed g a n st => cases st <;> simp [needsFreshCheck]
+
+/-- If `cond` starts a check for every token that needs one, then after `verifyEach` over a list
+    containing `t`, token `t` is armed or being checked. -/
+theorem verifyEach_settles (cond : State → TokenID → Bool) (polls : Nat) (t : TokenID)
+    (hc : ∀ acc id, needsFreshCheck (acc.phase id) = true → cond acc id = true)
+    (ids : List TokenID) : ∀ s, (t ∈ ids ∨ needsFreshCheck (s.phase t) = false) →
+      needsFreshCheck ((verifyEach cond polls ids s).phase t) = false := by
+  induction ids with
+  | nil =>
+    intro s hs
+    rcases hs with hmem | hdone
+    · cases hmem
+    · exact hdone
+  | cons hd tl ih =>
+    intro s hs
+    simp only [verifyEach, List.foldl_cons]
+    have key : t ∈ tl ∨ needsFreshCheck ((if cond s hd = true then beginVerify s hd polls else s).phase t) = false := by
+      by_cases hmem : t ∈ tl
+      · exact Or.inl hmem
+      · refine Or.inr ?_
+        by_cases hcond : cond s hd = true
+        · rw [if_pos hcond]
+          by_cases hth : t = hd
+          · subst hth; simp [beginVerify, updateFn, needsFreshCheck]
+          · have hdone : needsFreshCheck (s.phase t) = false := by
+              rcases hs with hm | hd'
+              · rcases List.mem_cons.mp hm with h1 | h2
+                · exact absurd h1 hth
+                · exact absurd h2 hmem
+              · exact hd'
+            simpa [beginVerify, updateFn, hth] using hdone
+        · rw [if_neg hcond]
+          rcases hs with hm | hd'
+          · rcases List.mem_cons.mp hm with h1 | h2
+            · subst h1
+              cases hn : needsFreshCheck (s.phase t) with
+              | false => rfl
+              | true => exact absurd (hc s t hn) hcond
+            · exact absurd h2 hmem
+          · exact hd'
+    have := ih _ key
+    simpa [verifyEach] using this
+
+theorem reverify_checks_present (s : State) (env : Env) (id : TokenID) (hpr : env.present id = true) :
+    needsFreshCheck ((reverify s env).phase id) = false := by
+  have hmem : id ∈ env.tokens := by simpa [Env.present] using hpr
+  exact verifyEach_settles _ 15 id (fun _ _ h => h) env.tokens _ (Or.inl hmem)
+
+/-- L2, the part that holds for every state: after start, an unlock, or a re-scan, every present
+    key is armed or has a check in progress. -/
+theorem recheck_covers_every_present_key (s : State) (ev : Event) (env : Env) (id : TokenID)
+    (hla : s.lockAvailable = true)
+    (hev : ev = .start ∨ ev = .screenUnlocked ∨ ev = .rescan)
+    (hpr : env.present id = true) :
+    (step s ev env).1.phase id = .armed ∨ ∃ g a n, (step s ev env).1.phase id = .unarmed g a n .checking := by
+  rw [← needsFreshCheck_false_iff]
+  rcases hev with h | h | h
+  · subst h
+    rw [step_start env hla]
+    have hmem : id ∈ env.tokens := by simpa [Env.present] using hpr
+    exact verifyEach_settles _ 60 id (fun _ _ _ => rfl) env.tokens _ (Or.inl hmem)
+  · subst h
+    rw [step_unlocked env hla]
+    exact reverify_checks_present _ env id hpr
+  · subst h
+    rw [step_rescan env hla]
+    exact reverify_checks_present _ env id hpr
+
 end WalkAwayCore
 
 /-! ## Differential check against the Swift implementation
