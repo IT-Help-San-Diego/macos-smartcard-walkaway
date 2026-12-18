@@ -3,50 +3,44 @@
 
 #if os(macOS)
 import AppKit
+import QuartzCore
 import CryptoTokenKit
 import Foundation
 import WalkAwayCore
 
-/// The ring colour for a state: muted, and chosen for the bar it sits on. Full-strength
-/// system colours read as toy-like next to other apps' plain icons. No colour for "no key".
-private func ringColour(for tint: StatusTint, onDarkBar: Bool) -> NSColor {
+/// The ring colour for a state. One mid-tone per state, chosen to stand out on a dark menu
+/// bar and still show on a light one, because the guard cannot tell which it is on: on the
+/// owner's Mac (macOS 27.3, dark bar) the button reported a light appearance, and a version
+/// that trusted it drew a black symbol on a black bar.
+private func ringColour(for tint: StatusTint) -> NSColor {
     func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> NSColor {
         NSColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: 1)
     }
     switch tint {
-    case .protecting: return onDarkBar ? rgb(140, 199, 154) : rgb(38, 115, 72)
-    case .attention: return onDarkBar ? rgb(227, 166, 74) : rgb(150, 92, 0)
-    case .broken: return onDarkBar ? rgb(224, 115, 106) : rgb(176, 48, 40)
-    case .resting: return (onDarkBar ? NSColor.white : NSColor.black).withAlphaComponent(0.55)
+    case .protecting: return rgb(72, 172, 112)
+    case .attention: return rgb(204, 132, 24)
+    case .broken: return rgb(217, 83, 74)
+    case .resting: return rgb(142, 142, 147)
     }
 }
 
-/// The menu-bar picture: a ring in the state's colour around the state's symbol.
-/// Everything the drawing needs is passed in as plain values, so the block can run anywhere.
-private func ringImage(symbol: String, tint: StatusTint, side: CGFloat, onDarkBar: Bool) -> NSImage {
+/// The state's symbol, centred in a square with room for a ring round it. It is a template
+/// image, so macOS colours it for the menu bar exactly as it does the word beside it.
+private func glyphImage(symbol: String, side: CGFloat) -> NSImage {
     let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-        let ink = onDarkBar ? NSColor.white : NSColor.black
         // Outline symbols sit better inside a ring than filled ones.
         let name = symbol.hasSuffix(".fill") ? String(symbol.dropLast(5)) : symbol
         let config = NSImage.SymbolConfiguration(pointSize: side * 0.5, weight: .semibold)
         if let glyph = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(config) {
             let size = glyph.size
-            let target = NSRect(
+            glyph.draw(in: NSRect(
                 x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
-                width: size.width, height: size.height)
-            glyph.draw(in: target)
-            ink.set()
-            target.fill(using: .sourceAtop)
+                width: size.width, height: size.height))
         }
-        let line: CGFloat = 1.5
-        let ring = NSBezierPath(ovalIn: rect.insetBy(dx: line / 2 + 0.25, dy: line / 2 + 0.25))
-        ring.lineWidth = line
-        ringColour(for: tint, onDarkBar: onDarkBar).setStroke()
-        ring.stroke()
         return true
     }
-    image.isTemplate = false
+    image.isTemplate = true
     return image
 }
 
@@ -69,6 +63,7 @@ final class GuardController: NSObject {
     private var welcomeScheduled = false
 
     private var statusItem: NSStatusItem?
+    private var ringLayer: CAShapeLayer?
     private var stateMenuItem: NSMenuItem?
     private var detailMenuItem: NSMenuItem?
     private var lastLockMenuItem: NSMenuItem?
@@ -327,25 +322,47 @@ final class GuardController: NSObject {
         }
     }
 
+    /// Puts the ring round the symbol, wherever the button has laid the symbol out.
+    private func placeRing() {
+        guard let button = statusItem?.button, let cell = button.cell as? NSButtonCell,
+              let ring = ringLayer else { return }
+        let around = cell.imageRect(forBounds: button.bounds).insetBy(dx: 0.75, dy: 0.75)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ring.frame = button.bounds
+        ring.path = CGPath(ellipseIn: around, transform: nil)
+        CATransaction.commit()
+    }
+
     /// Brings the menu bar and the state file in line with the core. Called after every event.
     private func refresh() {
         let state = core.display
         let shown = presentation(for: state)
 
         if let button = statusItem?.button {
-            // A ring in the state's colour around a small symbol, then the word in the menu
-            // bar's own text colour. The ring is the only coloured thing, which keeps the item
-            // calm; it is as tall as the bar allows, which keeps it findable (the owner has
-            // low vision and chose this from a board of options). Shape and word still change
+            // A ring in the state's colour around a small symbol, then the word. The symbol
+            // and the word are left to macOS to colour for the bar; only the ring is ours.
+            // It is as tall as the bar allows, which keeps it findable (the owner has low
+            // vision and chose this from a board of options). Shape and word still change
             // with every state, so colour is never the only cue.
-            let onDarkBar = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let side = max(18, min(22, NSStatusBar.system.thickness - 2))
-            button.image = ringImage(symbol: shown.symbol, tint: state.tint, side: side, onDarkBar: onDarkBar)
+            button.image = glyphImage(symbol: shown.symbol, side: side)
             button.image?.accessibilityDescription = shown.headline
             button.attributedTitle = NSAttributedString(
                 string: " \(state.menuWord)",
                 attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold)])
+            button.wantsLayer = true
             button.layer?.borderWidth = 0
+            if ringLayer == nil, let host = button.layer {
+                let ring = CAShapeLayer()
+                ring.fillColor = nil
+                ring.lineWidth = 1.5
+                host.addSublayer(ring)
+                ringLayer = ring
+            }
+            ringLayer?.strokeColor = ringColour(for: state.tint).cgColor
+            // The button's size changes with the word, so place the ring after layout.
+            Task { @MainActor in self.placeRing() }
             button.toolTip = "Walk-Away Guard: \(shown.headline)"
         }
         stateMenuItem?.title = shown.headline
