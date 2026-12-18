@@ -57,15 +57,30 @@ note() { printf '      %s\n' "$1"; }
 #
 # macOS gives no way to read that switch without asking for administrator rights, so this
 # does not read it. It notices the stopped guard, says so, and waits for you.
+# A guard disabled with launchctl stays disabled. This is checked whether or not the guard is
+# still running: 'launchctl disable' leaves a running copy alone until the next login, and
+# reinstalling over it would otherwise end in the older start-up command, which used to be
+# run with -w and so cleared the disable (found in review, by reading; not seen on a Mac).
+stop_if_disabled_with_launchctl() {
+    guard_is_switched_off || return 0
+    echo ""
+    if guard_is_loaded; then
+        echo "The walk-away guard was disabled with launchctl. It is still running for now, but"
+        echo "macOS will not start it the next time you log in."
+    else
+        echo "The walk-away guard is installed, but macOS is not running it."
+        echo "It was disabled with launchctl."
+    fi
+    echo "This installer will not undo that. If you want it back, run this, then install.sh again:"
+    echo "  launchctl enable $DOMAIN/$LABEL"
+    echo "Nothing was changed."
+    exit 1
+}
+stop_if_disabled_with_launchctl
+
 if [[ -e "$PLIST_PATH" ]] && ! guard_is_loaded; then
     echo ""
     echo "The walk-away guard is installed, but macOS is not running it."
-    if guard_is_switched_off; then
-        echo "It was disabled with launchctl. If you want it back, run this, then install.sh again:"
-        echo "  launchctl enable $DOMAIN/$LABEL"
-        echo "Nothing was changed."
-        exit 1
-    fi
     echo "The usual reason: 'ithelp-smartcard-guard' is switched OFF in"
     echo "  $LOGIN_ITEMS"
     login_items_hint
@@ -112,6 +127,15 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     guard_is_loaded || break
     sleep 0.5
 done
+# If the earlier copy is still there, stop. Installing over it would leave the OLD program
+# running, and the last step would then read its status and report the NEW one as working
+# (found in review, by reading; not seen on a Mac).
+if guard_is_loaded; then
+    note "STOPPED: the earlier copy of the guard did not stop, so the new one was not installed."
+    note "The earlier copy is still running, and nothing was changed."
+    note "Run install.sh again. If it stops here again, log out, log back in, and run it once more."
+    exit 1
+fi
 cp -f "$BUILT" "$BIN_PATH"
 chmod 755 "$BIN_PATH"
 codesign --force --sign "${CODESIGN_IDENTITY:--}" "$BIN_PATH" 2>/dev/null || note "Could not re-sign the binary; continuing with the build's own signature."
@@ -165,8 +189,15 @@ for _ in 1 2 3; do
 done
 if [[ "$STARTED" -ne 1 ]]; then
     note "macOS did not accept the start-up request the current way (${START_ERROR:-no reason given})."
+    # No -w here: -w marks the job enabled, which would undo a 'launchctl disable'.
+    if guard_is_switched_off; then
+        note "STOPPED: the guard is disabled with launchctl, and this installer will not undo that."
+        note "If you want it back, run this, then install.sh again:"
+        note "  launchctl enable $DOMAIN/$LABEL"
+        exit 1
+    fi
     note "Trying the older way."
-    launchctl load -w "$PLIST_PATH" 2>/dev/null || true
+    launchctl load "$PLIST_PATH" 2>/dev/null || true
 fi
 note "macOS may show a 'Background Items Added' notice. That is this guard: leave it on."
 note "If you ever switch 'ithelp-smartcard-guard' off in $LOGIN_ITEMS,"

@@ -86,7 +86,14 @@ echo "sudo $*" >> "$STUB/log"
 [[ "${STUB_FLUSH_WORKS:-1}" == "1" ]] && cp "$STUB_FRESH_IDENTITIES" "$STUB/identities"
 exit 0
 STUB
-for tool in osascript open sleep; do printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/bin/$tool"; done
+for tool in open sleep; do printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/bin/$tool"; done
+cat > "$WORK/bin/osascript" <<'STUB'
+#!/usr/bin/env bash
+echo "osascript $*" >> "$STUB/log"
+case "$*" in *"is running"*) [[ "${STUB_AUTH_OPEN:-0}" == "1" ]] && echo true || echo false ;; esac
+exit 0
+STUB
+chmod +x "$WORK/bin/osascript"
 printf '#!/usr/bin/env bash\necho "launchctl $*" >> "$STUB/log"\n[[ "$1" == "print" && "${STUB_GUARD_NOT_LOADED:-0}" == "1" ]] && exit 113\nexit 0\n' > "$WORK/bin/launchctl"
 printf '#!/usr/bin/env bash\necho 501\n' > "$WORK/bin/id-stub"
 printf '#!/usr/bin/env bash\necho "pbcopy" >> "$STUB/log"\ncat > "$STUB/clipboard"\ncat "$STUB/clipboard" >> "$STUB/clipboard-history"\necho "" >> "$STUB/clipboard-history"\n' > "$WORK/bin/pbcopy"
@@ -397,6 +404,16 @@ STUB_PAIR_OK=0 run tidy-notpaired "$PIV_EMPTY" $'11111111\n\n\n\n4\n' --serial 1
 check "closing card never says set up when not paired" bash -c "! grep -q 'YOU ARE SET UP' '$OUT'"
 check "closing card says not finished" says "NOT FINISHED: NOT PAIRED"
 check "nested installer never says DONE" bash -c "sed -n '/WALKAWAY_NESTED:-0}\" == \"1\" \]\]; then/,/^fi/p' '$REPO/scripts/install.sh' > '$WORK/nested.txt'; test -s '$WORK/nested.txt' && ! grep -q 'DONE' '$WORK/nested.txt'"
+
+echo "28. Yubico Authenticator: closed only if open, and never without saying so"
+STUB_AUTH_OPEN=1 run auth-open "$PIV_EMPTY" $'11111111\n\n\n\n4\n'
+check "succeeds" exits 0
+check "says it is closing the app" says "Closing the Yubico Authenticator app"
+check "closes it" logged "to quit"
+check "says so before looking at the key" bash -c "[[ \$(grep -n 'Closing the Yubico' '$OUT' | head -1 | cut -d: -f1) -lt \$(grep -n 'Looking at your YubiKey' '$OUT' | head -1 | cut -d: -f1) ]]"
+run auth-closed "$PIV_EMPTY" $'11111111\n\n\n\n4\n'
+check "app not open: nothing is closed" not_logged "to quit"
+check "app not open: nothing is said about it" bash -c "! grep -q 'Yubico Authenticator' '$OUT'"
 
 echo "22. Uninstall guidance removes one key's pairing, not all of them"
 check "shows how to unpair by hash" grep -q -- '-h <HASH>' "$REPO/scripts/uninstall.sh"

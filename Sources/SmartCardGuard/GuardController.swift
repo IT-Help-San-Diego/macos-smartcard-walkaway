@@ -452,7 +452,9 @@ final class GuardController: NSObject {
         // Only the "off" case is reported. "On" would claim more than this tool can know:
         // macOS has a second switch, in Login Items, that it does not let this tool read.
         if guardStartupSwitch(uid: getuid()) == .off {
-            lines.append("\(bad) The guard has been switched off for start-up, so it will NOT start the next time you log in or restart. Turn 'ithelp-smartcard-guard' back on in \(loginItemsWhere). \(loginItemsHint)")
+            // The remedy is the launchctl command, not the Login Items switch: see
+            // launchdEnableCommand for why. The installer and --status say the same.
+            lines.append("\(bad) The guard was disabled with launchctl, so it will NOT start the next time you log in or restart. To undo that, run this in Terminal: \(launchdEnableCommand(uid: getuid(), label: guardLaunchLabel))  (This is separate from the Login Items switch, and flipping that switch does not undo it.)")
         }
 
         if isEnforceSmartCardEnabled() {

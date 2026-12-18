@@ -562,7 +562,15 @@ fi
 # Look at the key before touching anything
 # ---------------------------------------------------------------------------------------------
 
-osascript -e 'tell application "Yubico Authenticator" to quit' 2>/dev/null || true
+# The Yubico Authenticator app holds the key while it is open, and ykman then fails. Close it,
+# but only if it is open, and say so: quitting someone's app without a word is not acceptable.
+# ("is running" asks without starting the app.)
+if [[ "$(osascript -e 'application "Yubico Authenticator" is running' 2>/dev/null || true)" == "true" ]]; then
+    echo "Closing the Yubico Authenticator app so it does not hold the key. Nothing in it is"
+    echo "changed, and you can open it again as soon as this finishes."
+    echo ""
+    osascript -e 'tell application "Yubico Authenticator" to quit' 2>/dev/null || true
+fi
 
 echo "=== Looking at your YubiKey (nothing is changed yet) ==="
 DEVICE_INFO="$("$YKMAN" --device "$SERIAL" info)"

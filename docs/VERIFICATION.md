@@ -55,7 +55,7 @@ L1b is the general form of "a stale retry cannot cancel a pending lock": no even
 - The macOS shell (`Sources/SmartCardGuard`) builds on the GitHub macOS runner with warnings treated as errors.
 - `--status` with no guard running exits `3` and prints `AGENT_NOT_RUNNING` (asserted in CI).
 - `provision-key.sh` refuses to run without `--serial` (asserted in CI).
-- `scripts/test-provision-flow.sh` runs `provision-key.sh` against stand-in versions of `ykman`, `sc_auth`, `security` and the guard and makes 168 checks over 27 situations: a key with certificates is left alone without a flag; `--use-existing-piv` erases nothing; erasing needs the serial typed; only PIV is ever reset; the recovery code is saved and read back before it is set on the key, and is never set if saving fails; AES192 or TDES by firmware; a pairing that never happens is reported as such; when macOS still shows the key's old certificates the smart-card service is restarted before pairing, and pairing is not attempted if that does not help. This checks the script's decisions. It does not show that the real tools accept the commands.
+- `scripts/test-provision-flow.sh` runs `provision-key.sh` against stand-in versions of `ykman`, `sc_auth`, `security` and the guard and makes 174 checks over 28 situations: a key with certificates is left alone without a flag; `--use-existing-piv` erases nothing; erasing needs the serial typed; only PIV is ever reset; the recovery code is saved and read back before it is set on the key, and is never set if saving fails; AES192 or TDES by firmware; a pairing that never happens is reported as such; when macOS still shows the key's old certificates the smart-card service is restarted before pairing, and pairing is not attempted if that does not help. This checks the script's decisions. It does not show that the real tools accept the commands.
 
 ## 3. Observed on one Mac only
 
@@ -160,6 +160,21 @@ The flow test cannot see whether the real `ykman` still prints anything after it
   - No administrator or Touch ID prompt appeared during these runs (the owner's statement; none is visible in the screenshots either).
   - A screenshot of the login window after the log-out shows the field labelled `PIN` with the line "Your PIN is required to enable Touch ID", key plugged in. That is the first direct evidence here of what the login window asks for; it was a log-out, not a restart.
   - One run.
+
+## 3b. Second independent review (17 Dec 2026, at `e17a654`)
+
+The same second agent (Hermes, this time on a local model, run by the owner on the same Mac) reviewed the branch at `e17a654` against `docs/REVIEW-BRIEF.md`. Its report is relayed. It says it changed nothing and ran only read-only commands. Its builds, test runs, link checks and live readings were not re-run by the author of this branch.
+
+All four findings were checked against the code by reading the lines named, and all four were confirmed. None was reproduced on a Mac: each fix below is checked against stand-ins only.
+
+1. **`install.sh` could install over an earlier copy that would not stop, then report the earlier copy's status as the new one's.** Confirmed by reading. Fixed: if the earlier copy is still loaded after the wait, the installer stops and installs nothing.
+2. **The older start-up command was run as `launchctl load -w`, and `-w` clears a `launchctl disable`.** Confirmed by reading. The reviewer's trigger needed `print-disabled` to fail once. Reading further gave a more ordinary one, not in the report and not tested on a Mac: `launchctl disable` leaves a running guard loaded until the next login, the installer only looked for a disable when the guard was *not* loaded, and a disabled job is expected to refuse `bootstrap`, which leads to the `-w` fallback. Fixed three ways: a disable now stops the installer before anything is touched, whether or not the guard is loaded; it is looked for again before the fallback; and the fallback no longer passes `-w`.
+3. **Check Setup and the installer gave different remedies for the same reading.** Confirmed by reading. When `launchctl print-disabled` lists the guard as disabled, the installer and `--status` gave `launchctl enable ...` and the Check Setup window said to flip the Login Items switch. The reviewer could not tell from code which is right. The runs in section 3 settle it for this Mac: with the Login Items switch off, launchd still listed the guard as enabled, so a "disabled" reading is a launchctl disable and the Login Items advice was wrong. Fixed: all three now take the command from one function (`launchdEnableCommand`), and Check Setup says the Login Items switch does not undo it. Measured on one Mac, one macOS version.
+4. **`provision-key.sh` quit the Yubico Authenticator app without saying so.** Confirmed by reading. Fixed: it asks whether the app is open, and only then says it is closing it and closes it. That `application "..." is running` asks without starting the app is standard AppleScript behaviour and was not tested on a Mac.
+
+Checks after the fixes: 37 Swift tests pass; `test-install-flow.sh` 57 checks over 13 situations; `test-provision-flow.sh` 174 checks over 28 situations. The new checks were run against the scripts as they stood at `e17a654` and failed there (17 installer checks, 2 provisioning checks), and putting `-w` back alone fails one.
+
+**Not established:** any of these four on real hardware; whether a disabled job really refuses `bootstrap` on macOS 27.3; what `kickstart -k` does to a disabled, loaded job (the reviewer's open item).
 
 ## 4. Not yet run by anyone
 

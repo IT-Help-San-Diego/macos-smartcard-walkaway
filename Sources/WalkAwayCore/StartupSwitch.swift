@@ -40,3 +40,14 @@ public func startupSwitch(fromPrintDisabled output: String, label: String) -> St
     }
     return .noOverride
 }
+
+/// The one command that undoes `launchctl disable` for a per-user job.
+///
+/// Every place that reports `.off` gives this, and only this, as the remedy. `.off` comes from
+/// `launchctl print-disabled`, and on the one Mac it was measured on (macOS 27.3) switching the
+/// item off in Login Items did NOT show up there: launchd went on listing the job as enabled.
+/// So `.off` means a launchctl disable, and sending people to the Login Items switch for it
+/// (as the Check Setup window once did; found in review) names a switch that will not help.
+public func launchdEnableCommand(uid: UInt32, label: String) -> String {
+    "launchctl enable gui/\(uid)/\(label)"
+}

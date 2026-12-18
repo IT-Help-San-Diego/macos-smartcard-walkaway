@@ -41,6 +41,10 @@ case "$1" in
     print-disabled)
         echo "disabled services = {"
         [[ "${STUB_DISABLED:-0}" == "1" ]] && [[ ! -e "$STUB/enabled" ]] && echo "		\"tech.it-help.smartcard-guard\" => disabled"
+        # A look that misses the disable the first time (the command failing once).
+        if [[ "${STUB_DISABLED_AFTER:-0}" == "1" ]]; then
+            if [[ -e "$STUB/looked" ]]; then echo "		\"tech.it-help.smartcard-guard\" => disabled"; else : > "$STUB/looked"; fi
+        fi
         echo "}" ;;
     enable) : > "$STUB/enabled" ;;
     bootout) rm -f "$STUB/loaded" "$STUB/running" ;;
@@ -97,7 +101,8 @@ check "ends armed" says "DONE. The guard is running and ARMED"
 echo "3. macOS refuses the current command but accepts the older one"
 STUB_BOOTSTRAP_FAILS=1 run oldway
 check "says why, in macOS's own words" says "Bootstrap failed: 5"
-check "falls back to the older command" logged "launchctl load -w"
+check "falls back to the older command" logged "launchctl load "
+check "without -w, which would undo a launchctl disable" not_logged "load -w"
 check "ends armed" says "DONE. The guard is running and ARMED"
 
 echo "4. macOS will not start it at all (what a switched-off Login Item looks like)"
@@ -144,7 +149,32 @@ check "exits with an error" test "$CODE" -ne 0
 check "gives the command to enable it" says "launchctl enable gui/"
 check "does not run that command itself" not_logged "launchctl enable"
 
-echo "10. Nothing in any run asked for administrator rights"
+echo "10. Disabled with launchctl while still running: still does not undo it"
+STUB_PREINSTALLED=1 STUB_PRELOADED=1 STUB_DISABLED=1 run launchdoffrunning
+check "exits with an error" test "$CODE" -ne 0
+check "says it is still running for now" says "still running for now"
+check "gives the command to enable it" says "launchctl enable gui/"
+check "does not stop the running guard" not_logged "launchctl bootout"
+check "never asks macOS to start or enable anything" not_logged "launchctl bootstrap\\|launchctl load\\|launchctl enable"
+check "does not replace the installed program" grep -q "old copy" "$STUB/home/.local/libexec/ithelp-smartcard-guard"
+check "says nothing was changed" says "Nothing was changed"
+
+echo "11. Disabled with launchctl, and the first look missed it: the older command is not used"
+STUB_BOOTSTRAP_FAILS=1 STUB_DISABLED_AFTER=1 run launchdofflate
+check "exits with an error" test "$CODE" -ne 0
+check "never runs the older command" not_logged "launchctl load"
+check "gives the command to enable it" says "launchctl enable gui/"
+check "never claims it is done" bash -c "! grep -q '^DONE' '$OUT'"
+
+echo "12. The earlier copy will not stop"
+STUB_PREINSTALLED=1 STUB_PRELOADED=1 STUB_LINGER=50 run wontstop
+check "exits with an error" test "$CODE" -ne 0
+check "says the earlier copy did not stop" says "earlier copy of the guard did not stop"
+check "does not replace the installed program" grep -q "old copy" "$STUB/home/.local/libexec/ithelp-smartcard-guard"
+check "never asks macOS to start the new one" not_logged "launchctl bootstrap\\|launchctl load"
+check "never claims it is done" bash -c "! grep -q 'DONE' '$OUT'"
+
+echo "13. Nothing in any run asked for administrator rights"
 check "sfltool was never run" bash -c "! grep -rq '^sfltool' '$WORK'/run-*/log"
 check "the scripts and the guard do not mention running it" bash -c "! grep -rn 'sfltool' '$REPO/scripts/install.sh' '$REPO/scripts/provision-key.sh' '$REPO/scripts/uninstall.sh' '$REPO/Sources/SmartCardGuard' | grep -v '^.*//' "
 

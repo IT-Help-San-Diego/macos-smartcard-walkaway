@@ -46,4 +46,10 @@ final class StartupSwitchTests: XCTestCase {
         let output = "disabled services = {\n\t\t\"tech.it-help.smartcard-guard\" => something-new\n}"
         XCTAssertEqual(startupSwitch(fromPrintDisabled: output, label: label), .noOverride)
     }
+
+    /// The remedy for a launchctl disable is the matching launchctl command, in full.
+    func testEnableCommandNamesTheUserAndTheJob() {
+        XCTAssertEqual(launchdEnableCommand(uid: 501, label: label),
+                       "launchctl enable gui/501/tech.it-help.smartcard-guard")
+    }
 }
