@@ -29,8 +29,15 @@ login_items_hint() {
 guard_is_loaded() { launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; }
 # True if launchd has been told not to start the guard (one of two ways macOS can block it;
 # the Login Items switch is the other, and no supported command reads that one).
+#
+# The list is collected first and searched afterwards. Piping it straight into 'grep -q' is a
+# trap under 'set -o pipefail': grep stops reading at the first match, launchctl can then be
+# killed while still writing, and the pipeline reports failure, which reads here as "not
+# disabled". Seen once in CI as a test that failed one run in four.
 guard_is_switched_off() {
-    launchctl print-disabled "$DOMAIN" 2>/dev/null | grep -Eq "\"$LABEL\" => (disabled|true)"
+    local listed
+    listed="$(launchctl print-disabled "$DOMAIN" 2>/dev/null)" || return 1
+    grep -Eq "\"$LABEL\" => (disabled|true)" <<<"$listed"
 }
 
 MENUBAR_ARG=""

@@ -183,11 +183,14 @@ identity_hash_of() {
         | openssl dgst -sha1 2>/dev/null | awk '{print toupper($NF)}'
 }
 
-macos_sees_identity() { sc_auth identities 2>/dev/null | grep -qi -- "$1"; }
+# In these three, the command's output is collected first and searched afterwards. Piping a
+# command straight into 'grep -q' under 'set -o pipefail' can report "no match" on a match:
+# grep stops reading early and the command is killed mid-write. (Found in install.sh via CI.)
+macos_sees_identity() { local out; out="$(sc_auth identities 2>/dev/null || true)"; grep -qi -- "$1" <<<"$out"; }
 
 # Is THIS key's identity among the smart cards paired with the account? Other keys' pairings
 # do not count: a Mac can have several.
-account_has_pairing() { [[ -n "$1" ]] && sc_auth list -u "$USER_NAME" 2>/dev/null | grep -qi -- "$1"; }
+account_has_pairing() { [[ -n "$1" ]] || return 1; local out; out="$(sc_auth list -u "$USER_NAME" 2>/dev/null || true)"; grep -qi -- "$1" <<<"$out"; }
 
 # The identity hash of the login certificate already on the key (for --use-existing-piv).
 # Empty if it cannot be worked out, for example for a non-RSA key.
@@ -359,7 +362,9 @@ save_recovery_code_in_keychain() { # <code>
 # Puts a secret on the clipboard. With the guard installed it is marked so that clipboard-history
 # apps skip it and it is not offered to your other Apple devices. Otherwise plain pbcopy.
 copy_secret() { # <secret>
-    if [[ -x "$GUARD_BIN" ]] && "$GUARD_BIN" --version 2>/dev/null | grep -q "copy-secret" \
+    local features=""
+    [[ -x "$GUARD_BIN" ]] && features="$("$GUARD_BIN" --version 2>/dev/null || true)"
+    if grep -q "copy-secret" <<<"$features" \
         && printf '%s' "$1" | "$GUARD_BIN" --copy-secret 2>/dev/null; then
         CLIPBOARD_NOTE="It is marked private: clipboard-history apps and your other devices should not see it."
     else

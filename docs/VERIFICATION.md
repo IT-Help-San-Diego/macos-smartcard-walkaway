@@ -199,6 +199,8 @@ Terminal output and screenshots read directly. One run. The key went through the
 
 **Changed in response to the first point:** every state now shows a word beside the icon, in bold and in the icon's colour: `Armed`, `No key`, `Checking`, `Locking`, `Unarmed`, `Lock off`, `Check lock`. The words live in the core with tests that every state has one and only the armed state says `Armed`. Not yet seen on a screen.
 
+**A defect found by a failing CI run (`01c9e74`, 17 Dec 2026).** One installer check failed in CI after passing three times with the same code. The cause was in `install.sh`, not the test: `launchctl print-disabled ... | grep -q` under `set -o pipefail`. `grep -q` stops reading at the first match; if `launchctl` is still writing, it is killed, the pipeline counts as failed, and the installer reads that as "not disabled". So a guard disabled with `launchctl` could be missed, depending on timing. Fixed by collecting the output before searching it, in `install.sh` and in three places in `provision-key.sh` that had the same shape (two of them decide whether a key is paired). The test stand-in now prints a long list after the match; with that, the old form fails 13 checks on every run instead of occasionally. Not reproduced on a Mac. The failed run is left in the history.
+
 ## 4. Not yet run by anyone
 
 Each line is a claim the code makes that no test or person has confirmed. Cheapest test first.

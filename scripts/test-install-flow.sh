@@ -45,6 +45,9 @@ case "$1" in
         if [[ "${STUB_DISABLED_AFTER:-0}" == "1" ]]; then
             if [[ -e "$STUB/looked" ]]; then echo "		\"tech.it-help.smartcard-guard\" => disabled"; else : > "$STUB/looked"; fi
         fi
+        # A real list is long. Enough lines after the match that a reader which stops at the
+        # match leaves this stand-in writing into a closed pipe, every time.
+        for n in $(seq 1 4000); do echo "		\"com.example.filler.$n\" => enabled"; done
         echo "}" ;;
     enable) : > "$STUB/enabled" ;;
     bootout) rm -f "$STUB/loaded" "$STUB/running" ;;
