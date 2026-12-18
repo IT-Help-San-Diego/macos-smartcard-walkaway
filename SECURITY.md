@@ -56,3 +56,5 @@ appearing clean.
 ## Supported versions
 
 The latest signed tag is the supported version (`v0.3.0` was the first). Fixes go to `main` and into the next tag; older tags are not patched.
+
+There is no 0.3.1 release. The tag `v0.3.1` was created by mistake on the same commit as `v0.3.0` and holds the same code. Release tags in this repository cannot be moved or deleted, so it was left where it is and the next release is `v0.3.2`.

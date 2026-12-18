@@ -4,7 +4,7 @@
 
 Fail-open **PIV SmartCard walk-away dark lock** + **6-digit PIN unlock** for macOS (YubiKey 5 Series & NIST SP 800-73 PIV tokens), with a menu-bar **Armed / Unarmed** state indicator.
 
-> **Status (`0.3.1`, a developer release):** Run on one Mac so far: Apple Silicon (`M4 Max`, `macOS 27.3`) with a YubiKey 5Ci (`fw 5.2.6`). Fine for your own workstation if you can read a Terminal; not yet ready to hand to a client. What has been proven, what has only been seen once, and what nobody has tried is spelled out in [`docs/VERIFICATION.md`](docs/VERIFICATION.md). What it does and does not protect against is in [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md). Fleet roll-out notes are in [`docs/MDM-AND-CLIENT-ROADMAP.md`](docs/MDM-AND-CLIENT-ROADMAP.md).
+> **Status (`0.3.2`, a developer release):** Run on one Mac so far: Apple Silicon (`M4 Max`, `macOS 27.3`) with a YubiKey 5Ci (`fw 5.2.6`). Fine for your own workstation if you can read a Terminal; not yet ready to hand to a client. What has been proven, what has only been seen once, and what nobody has tried is spelled out in [`docs/VERIFICATION.md`](docs/VERIFICATION.md). What it does and does not protect against is in [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md). Fleet roll-out notes are in [`docs/MDM-AND-CLIENT-ROADMAP.md`](docs/MDM-AND-CLIENT-ROADMAP.md).
 
 Pull your paired YubiKey out of USB when stepping away: **displays lock and go dark while every application, server, SSH session, build, and local model keeps running.** Plug the key back into dark displays on return: **monitors wake onto the PIN / Touch ID prompt** and re-arm for the next walk-away. Lose or forget the YubiKey: **unlock normally with Touch ID or your macOS password (`enforceSmartCard = false`).**
 

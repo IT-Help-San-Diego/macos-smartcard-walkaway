@@ -268,6 +268,8 @@ Relayed and not acted on: on a Lean toolchain newer than the pinned 4.33.0, the 
 
 Checks after these fixes: 43 Swift tests; `test-install-flow.sh` 66 checks over 15 situations; `test-provision-flow.sh` 174 checks over 28 situations. Not run on a Mac.
 
+**A tag on the wrong commit (18 Dec 2026).** The merge instructions for this branch had seven steps. The owner's terminal output shows steps 1, 2 and 4 to 7 run and step 3, the merge itself, not run. So `git push origin main` reported "Everything up-to-date", and the signed tag `v0.3.1` was created and pushed on the unchanged `main`: the same commit as `v0.3.0` (`17040b7`, read through GitHub's API). The final install on `main` printed `Installed ithelp-smartcard-guard 0.3.0`, and the owner noticed the menu bar had gone back to the old look. The instructions gave no expected output for the merge step, so nothing flagged the miss until then; that was a fault in the instructions. The ruleset "release tags are permanent" forbids moving or deleting the tag, so it stays, the branch was renumbered 0.3.2, and `SECURITY.md` says there is no 0.3.1 release. Before the miss, the same output shows this branch at `33aaff8` installing as 0.3.1 and ending `ARMED` on the Mac.
+
 ## 4. Not yet run by anyone
 
 Each line is a claim the code makes that no test or person has confirmed. Cheapest test first.

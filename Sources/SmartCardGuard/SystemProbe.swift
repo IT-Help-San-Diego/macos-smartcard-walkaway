@@ -11,7 +11,7 @@ import Security
 import SystemConfiguration
 import WalkAwayCore
 
-let guardVersion = "0.3.1"
+let guardVersion = "0.3.2"
 let guardLabel = "tech.it-help.smartcard-guard"
 let guardBinaryName = "ithelp-smartcard-guard"
 
