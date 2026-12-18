@@ -29,7 +29,7 @@ private func ringColour(for tint: StatusTint) -> NSColor {
 /// The picture is `ringGap` wider than it is tall: the symbol and its ring take the square on
 /// the left, and the rest is the space before the word. Setting the gap here, and not with a
 /// space character, keeps it the same whatever typeface the word is in.
-private let ringGap: CGFloat = 4
+private let ringGap: CGFloat = 1.5
 
 private func glyphImage(symbol: String, side: CGFloat) -> NSImage {
     let image = NSImage(size: NSSize(width: side + ringGap, height: side), flipped: false) { rect in
