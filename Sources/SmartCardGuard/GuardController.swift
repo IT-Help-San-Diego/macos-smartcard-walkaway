@@ -348,9 +348,14 @@ final class GuardController: NSObject {
             let side = max(18, min(22, NSStatusBar.system.thickness - 2))
             button.image = glyphImage(symbol: shown.symbol, side: side)
             button.image?.accessibilityDescription = shown.headline
+            // Spaced capitals in the system's monospaced face, like the read-outs other
+            // menu-bar tools use. A plain semibold word looked heavy and generic beside them.
             button.attributedTitle = NSAttributedString(
-                string: " \(state.menuWord)",
-                attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold)])
+                string: " \(state.menuWord.uppercased())",
+                attributes: [
+                    .font: NSFont.monospacedSystemFont(ofSize: 12.5, weight: .semibold),
+                    .kern: 1.1,
+                ])
             button.wantsLayer = true
             button.layer?.borderWidth = 0
             if ringLayer == nil, let host = button.layer {
