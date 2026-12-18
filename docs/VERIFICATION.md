@@ -55,7 +55,7 @@ L1b is the general form of "a stale retry cannot cancel a pending lock": no even
 - The macOS shell (`Sources/SmartCardGuard`) builds on the GitHub macOS runner with warnings treated as errors.
 - `--status` with no guard running exits `3` and prints `AGENT_NOT_RUNNING` (asserted in CI).
 - `provision-key.sh` refuses to run without `--serial` (asserted in CI).
-- `scripts/test-provision-flow.sh` runs `provision-key.sh` against stand-in versions of `ykman`, `sc_auth`, `security` and the guard and makes 112 checks over 22 situations: a key with certificates is left alone without a flag; `--use-existing-piv` erases nothing; erasing needs the serial typed; only PIV is ever reset; the recovery code is saved and read back before it is set on the key, and is never set if saving fails; AES192 or TDES by firmware; a pairing that never happens is reported as such; when macOS still shows the key's old certificates the smart-card service is restarted before pairing, and pairing is not attempted if that does not help. This checks the script's decisions. It does not show that the real tools accept the commands.
+- `scripts/test-provision-flow.sh` runs `provision-key.sh` against stand-in versions of `ykman`, `sc_auth`, `security` and the guard and makes 115 checks over 22 situations: a key with certificates is left alone without a flag; `--use-existing-piv` erases nothing; erasing needs the serial typed; only PIV is ever reset; the recovery code is saved and read back before it is set on the key, and is never set if saving fails; AES192 or TDES by firmware; a pairing that never happens is reported as such; when macOS still shows the key's old certificates the smart-card service is restarted before pairing, and pairing is not attempted if that does not help. This checks the script's decisions. It does not show that the real tools accept the commands.
 
 ## 3. Observed on one Mac only
 
@@ -102,6 +102,8 @@ A second agent (Hermes, run by the owner on the same Mac) was asked to attack th
 **Reported as not checked:** the 1Password route (`op` not installed), whether clipboard-history apps honour the marker, a firmware 5.4+ key, and a full wipe and re-pair with the fixed script.
 
 The reviewer also pointed out that a clean run on a Mac with no other pairing cannot exercise the first defect, so that fix rests on the flow test alone.
+
+**Found by the owner during the clean-run teardown, same day:** with the paired key plugged in, `sudo` asked `Enter PIN for 'Certificate For PIV Authentication (<user> macOS Login)':`. It wanted the YubiKey PIN, but the certificate name this project had chosen made it read like a request for the login password, and a wrong entry costs one of three PIN tries. He stopped and asked before typing. The certificates are now named `<user> YubiKey <serial>` and `<user> YubiKey <serial> key management`, and the set-up script, the uninstall script and the README say what `sudo` asks for with the key in and out. That `sudo` uses the card's PIN when a paired card is present is this project's reading of the prompt, not something it has checked against Apple's documentation.
 
 ## 4. Not yet run by anyone
 

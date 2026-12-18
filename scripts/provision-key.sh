@@ -262,6 +262,13 @@ install_and_pair() {
         echo "Try it now: pull the key and the screen locks. Plug it back in. The lock screen"
         echo "then asks for 'PIN': that is your YUBIKEY PIN. With the key out it asks for"
         echo "'Password': that is your MAC LOGIN PASSWORD. Touch ID works either way."
+        echo ""
+        echo "One more place you will meet this. From now on, while the key is plugged in,"
+        echo "Terminal's 'sudo' and some macOS dialogs stop asking for a password and ask:"
+        echo "    Enter PIN for 'Certificate For PIV Authentication (...)':"
+        echo "That is your YUBIKEY PIN, the digits you chose for this key. A wrong entry uses"
+        echo "one of its three tries. With the key unplugged the same prompt says 'Password:'"
+        echo "and wants your MAC LOGIN PASSWORD."
     elif [[ "$paired" -eq 2 ]]; then
         echo "A new pairing was recorded, but this script could not work out this key's identity,"
         echo "so it CANNOT CONFIRM the pairing is for this key. The guard can: it only arms for"
@@ -574,9 +581,13 @@ step 3 "protecting the management key" "Locking the key's management key behind 
 
 step 4 "generating login certificates" "Creating the login and keychain certificates on the key..."
 "$YKMAN" --device "$SERIAL" piv keys generate -P 123456 -a RSA2048 9a "$TMP_DIR/9a.pub"
-"$YKMAN" --device "$SERIAL" piv certificates generate -P 123456 -s "CN=${USER_FULL} macOS Login" -d 3650 9a "$TMP_DIR/9a.pub"
+# The certificate names appear inside macOS prompts, e.g.
+#   Enter PIN for 'Certificate For PIV Authentication (<name>)':
+# so the name says which key this is and never contains the words "login" or "password".
+# (An earlier name, "... macOS Login", made a PIN prompt read like a request for the login password.)
+"$YKMAN" --device "$SERIAL" piv certificates generate -P 123456 -s "CN=${USER_FULL} YubiKey ${SERIAL}" -d 3650 9a "$TMP_DIR/9a.pub"
 "$YKMAN" --device "$SERIAL" piv keys generate -P 123456 -a RSA2048 9d "$TMP_DIR/9d.pub"
-"$YKMAN" --device "$SERIAL" piv certificates generate -P 123456 -s "CN=${USER_FULL} macOS Keychain" -d 3650 9d "$TMP_DIR/9d.pub"
+"$YKMAN" --device "$SERIAL" piv certificates generate -P 123456 -s "CN=${USER_FULL} YubiKey ${SERIAL} key management" -d 3650 9d "$TMP_DIR/9d.pub"
 "$YKMAN" --device "$SERIAL" piv objects generate -P 123456 ccc
 
 EXPECTED_ID="$(identity_hash_of "$TMP_DIR/9a.pub" || true)"

@@ -192,10 +192,12 @@ macOS and `ykman` both say "Password" and "PIN" without saying which one. During
 | Name used here | What it is | Where you type it |
 |---|---|---|
 | **Mac login password** | What you type to log in to this Mac | The Touch ID / "Use Password…" dialog; the "login keychain" dialog; Terminal's bare `Password:` prompt; the lock screen when the key is out |
-| **YubiKey PIN** | The 6 to 8 digits on the key's smart-card side, chosen during set-up | The "Enter PIN" dialog during pairing; the lock screen's `PIN` field when the key is in |
+| **YubiKey PIN** | The 6 to 8 digits on the key's smart-card side, chosen during set-up | The "Enter PIN" dialog during pairing; the lock screen's `PIN` field when the key is in; Terminal's `Enter PIN for 'Certificate For PIV Authentication (…)':` prompt, which is what `sudo` shows once a paired key is plugged in |
 | **Recovery code (PUK)** | 8 digits that un-block the YubiKey PIN after three wrong tries | Nowhere day to day. Saved once in your password manager |
 
 Never asked for by any of this: your Apple Account (Apple ID) password, or the separate PIN the same YubiKey uses for websites and passkeys.
+
+**A side effect worth knowing before you pair:** once a key is paired and plugged in, `sudo` in Terminal asks for the YubiKey PIN instead of your Mac login password. The text in quotes in that prompt is the certificate's name, not a hint about which secret to type. A wrong entry uses one of the PIN's three tries. Unplug the key and `sudo` goes back to `Password:` (your Mac login password).
 
 Pairing shows up to four macOS dialogs in a row (titles as seen on macOS 27.3):
 

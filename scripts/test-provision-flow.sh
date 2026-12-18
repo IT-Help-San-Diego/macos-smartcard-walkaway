@@ -97,12 +97,12 @@ NEW_ID="$(openssl rsa -pubin -in "$STUB_PUBKEY" -RSAPublicKey_out -outform DER 2
 export STUB_CERT="$WORK/key.crt"
 openssl genrsa 2048 2>/dev/null > "$WORK/key.priv"
 openssl rsa -in "$WORK/key.priv" -pubout 2>/dev/null > "$STUB_PUBKEY"
-openssl req -new -x509 -key "$WORK/key.priv" -subj "/CN=Someone macOS Login" -days 2 2>/dev/null > "$STUB_CERT"
+openssl req -new -x509 -key "$WORK/key.priv" -subj "/CN=Someone YubiKey 11111111" -days 2 2>/dev/null > "$STUB_CERT"
 NEW_ID="$(openssl rsa -pubin -in "$STUB_PUBKEY" -RSAPublicKey_out -outform DER 2>/dev/null | openssl dgst -sha1 | awk '{print toupper($NF)}')"
 export STUB_NEW_ID="$NEW_ID"
 OTHER_ID="0123456789ABCDEF0123456789ABCDEF01234567"
 export STUB_FRESH_IDENTITIES="$WORK/identities-fresh"
-printf '%s\tCertificate For PIV Authentication (Someone macOS Login)\n' "$NEW_ID" > "$STUB_FRESH_IDENTITIES"
+printf '%s\tCertificate For PIV Authentication (Someone YubiKey 11111111)\n' "$NEW_ID" > "$STUB_FRESH_IDENTITIES"
 STALE_IDENTITIES=$'49EC746AF8181F22BD9CEB7BBEA646E94E098A80\tCertificate For PIV Authentication (old)'
 
 PIV_EMPTY=$'PIV version: 5.7.1\nPIN tries remaining: 3/3\nCHUID: No data available'
@@ -185,6 +185,8 @@ check "the recovery code never appears on the keychain tool's command line" bash
 check "the code set on the key is the code that was saved" grep -q -- "change-puk -p 12345678 -n $(cat "$STUB/keychain")" "$LOG"
 check "the saved code is 8 digits" grep -qE '^[0-9]{8}$' "$STUB/keychain"
 check "uses AES192 on firmware 5.7" logged "change-management-key --protect -a AES192"
+check "certificate names say which key, and never 'login' or 'password'" bash -c "grep 'certificates generate' '$LOG' | grep -q 'YubiKey 11111111' && ! grep 'certificates generate' '$LOG' | grep -qi 'login\|password'"
+check "warns that sudo will ask for the YubiKey PIN from now on" says "Enter PIN for 'Certificate For PIV Authentication"
 check "explains the PIN before asking for it" says "Three wrong tries block the PIN"
 check "asks the person to choose a PIN" logged "piv access change-pin -P 123456"
 check "has the person unplug and replug before pairing" before "change-pin" "sc_auth pairing_ui"
@@ -312,6 +314,7 @@ check "does not claim it is paired" bash -c "! grep -q '^Paired\.' '$OUT'"
 
 echo "22. Uninstall guidance removes one key's pairing, not all of them"
 check "shows how to unpair by hash" grep -q -- '-h <HASH>' "$REPO/scripts/uninstall.sh"
+check "says which secret sudo wants with the key in and out" bash -c "grep -q 'YUBIKEY PIN' '$REPO/scripts/uninstall.sh' && grep -q 'MAC LOGIN PASSWORD' '$REPO/scripts/uninstall.sh'"
 check "warns that unpair without a hash removes every pairing" grep -q 'removes EVERY smart card' "$REPO/scripts/uninstall.sh"
 check "never offers the unscoped command" bash -c "! grep -E 'sc_auth unpair -u [^ ]+\\\"\$' '$REPO/scripts/uninstall.sh' | grep -v -- '-h'"
 
