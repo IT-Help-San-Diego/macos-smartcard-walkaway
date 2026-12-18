@@ -429,6 +429,10 @@ file_recovery_code() {
                    echo "GOOGLE account password. Then choose Add." ;;
             esac
             echo ""
+            echo "  ALREADY HAVE AN ENTRY FOR THIS KEY? Open it and paste over the old code."
+            echo "  Every fresh set-up of the key makes a NEW recovery code, and the old one stops"
+            echo "  working. An entry you did not paste into today may hold a dead code."
+            echo ""
             echo "  Title / name:    $title"
             echo "  User name:       ${SERIAL}   (the key's serial number, so you can find it later)"
             echo "  Password field:  paste with Command-V. The recovery code is on your clipboard."
@@ -439,7 +443,7 @@ file_recovery_code() {
             echo "  The clipboard is cleared when you answer below, or after 3 minutes."
             echo ""
             echo "Come back to this window when the entry is saved."
-            ask answer "Is the recovery code saved in your password manager? Type y or n, then Return: "
+            ask answer "Did you PASTE the code into the entry and save it? Type y or n, then Return: "
             printf '' | pbcopy
             echo "(Clipboard cleared.)"
             [[ "$answer" == "y" || "$answer" == "Y" || "$answer" == "yes" ]] && saved=1
