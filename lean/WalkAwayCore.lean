@@ -24,6 +24,13 @@
   Single-step facts behind those:
          `pending_survives_or_locks`, `armed_survives_or_locks`, `debounce_locks`,
          `wakeSettle_locks`, `lock_unavailable_never_locks`
+  About the re-check of an armed key (for every state; see that section):
+    R1   `recheck_disarms_on_second_unmatched`   two not-paired answers in a row disarm
+    R2   `recheck_first_unmatched_keeps_armed`   one does not
+    R3   `recheck_other_answers_keep_armed`      matched and unreadable never disarm
+    R4   `recheck_ignores_absent_or_stale`       an absent key or a stale answer: no change
+    R5   `recheck_never_locks_or_touches_pending` no check answer locks or cancels a lock
+    R6   `armed_lost_only_for_a_stated_reason`   armed is lost only for five named reasons
 
   NOT proved here, and why:
     * That a scheduled timer is eventually delivered. That is the macOS shell's job (it uses
@@ -32,6 +39,11 @@
     * Anything about time: there are no durations in the model.
     * Lock confirmation (`lockCheck`, `screenLocked`, `acknowledgeLockFailure`): these events
       never emit a lock and never change the fields modelled here; they appear as `.other`.
+    * The armed re-check timer (`armedRecheck`) also appears as `.other`: when it fires it
+      asks for a check or schedules itself again, and changes nothing modelled here. Its
+      answer is modelled (`stepRecheck`). That the timer fires is the shell's job.
+    * That macOS's answer to a check is right. Two wrong "not paired" answers in a row would
+      disarm a paired key.
     * An unreported removal while awake. No event tells the guard about it, so nothing can be
       proved about it; `armed_survives_or_locks` only shows the key stays armed until some event
       (a wake, in practice) lets the guard notice.
@@ -83,8 +95,8 @@ inductive Event where
   | rescan
   | willSleep
   | didWake
-  /-- Swift events that only touch lock-confirmation bookkeeping: the lock-check timer,
-      `screenLocked`, and `acknowledgeLockFailure`. They change nothing modelled here. -/
+  /-- Swift events that change nothing modelled here: the lock-check timer, `screenLocked`,
+      `acknowledgeLockFailure`, and the armed re-check timer. -/
   | other
 
 structure State where
@@ -98,6 +110,10 @@ structure State where
   seen : List TokenID
   /-- Lock-capable timers scheduled and not yet fired. -/
   timers : List Timer
+  /-- For an armed key: the generation of its live re-check, and how many re-checks in a row
+      read the key and found it not paired. Read only while the key is armed, and set afresh
+      every time a key is armed. (Swift: `rechecks`.) -/
+  recheck : TokenID → Gen × Nat
 
 def initState (lockAvail : Bool) : State :=
   { lockAvailable := lockAvail
@@ -107,7 +123,8 @@ def initState (lockAvail : Bool) : State :=
     wakeSettling := .none
     counter := 0
     seen := []
-    timers := [] }
+    timers := []
+    recheck := fun _ => (0, 0) }
 
 def updateFn {α : Type} (f : TokenID → α) (k : TokenID) (v : α) : TokenID → α :=
   fun x => if x = k then v else f x
@@ -140,6 +157,31 @@ def dropAbsentUnarmed (s : State) (env : Env) : State :=
 def reverify (s : State) (env : Env) : State :=
   verifyEach (fun acc id => needsFreshCheck (acc.phase id)) 15 env.tokens (dropAbsentUnarmed s env)
 
+/-- Swift, `.rescan`: every armed key that is present gets a new re-check generation, in sorted
+    order. Its count of not-paired answers is kept. Nothing else changes. -/
+def recheckArmed (s : State) (env : Env) : State :=
+  env.tokens.foldl (fun acc id =>
+    if acc.phase id = .armed then
+      { acc with counter := acc.counter + 1, recheck := updateFn acc.recheck id (acc.counter + 1, (acc.recheck id).2) }
+    else acc) s
+
+/-- Swift `answerArmedRecheck`: the answer to a re-check of an armed key. A stale answer and an
+    answer about an absent key change nothing. `matched` clears the count, `unreadable` leaves
+    it, and the second `unmatched` in a row disarms the key and forgets that it was paired. -/
+def stepRecheck (s : State) (id : TokenID) (gen : Gen) (res : Verification) (env : Env) : State :=
+  if (s.recheck id).1 = gen ∧ env.present id = true then
+    match res with
+    | .matched => { s with recheck := updateFn s.recheck id (gen, 0) }
+    | .unreadable => s
+    | .unmatched =>
+      if (s.recheck id).2 + 1 ≥ 2 then
+        { s with
+          knownPaired := updateFn s.knownPaired id false
+          phase := updateFn s.phase id (.unarmed gen 0 0 .unpaired) }
+      else
+        { s with recheck := updateFn s.recheck id (gen, (s.recheck id).2 + 1) }
+  else s
+
 def stepVerified (s : State) (id : TokenID) (gen : Gen) (res : Verification) (env : Env) : State :=
   match s.phase id with
   | .unarmed g attempt polls _ =>
@@ -149,10 +191,13 @@ def stepVerified (s : State) (id : TokenID) (gen : Gen) (res : Verification) (en
       else
         match res with
         | .matched =>
-          { s with knownPaired := updateFn s.knownPaired id true, phase := updateFn s.phase id .armed }
+          { s with
+            knownPaired := updateFn s.knownPaired id true
+            phase := updateFn s.phase id .armed
+            recheck := updateFn s.recheck id (g, 0) }
         | .unreadable =>
           if s.knownPaired id = true then
-            { s with phase := updateFn s.phase id .armed }
+            { s with phase := updateFn s.phase id .armed, recheck := updateFn s.recheck id (g, 0) }
           else if env.screenLocked = true then
             { s with phase := updateFn s.phase id (.unarmed g attempt polls .awaitingUnlock) }
           else if attempt < 7 then
@@ -165,7 +210,8 @@ def stepVerified (s : State) (id : TokenID) (gen : Gen) (res : Verification) (en
             phase := updateFn s.phase id
               (if polls > 0 then .unarmed g attempt (polls - 1) .checking else .unarmed g attempt polls .unpaired) }
     else s
-  | _ => s
+  | .armed => stepRecheck s id gen res env
+  | .none => s
 
 def stepRetry (s : State) (id : TokenID) (gen : Gen) (env : Env) : State :=
   match s.phase id with
@@ -249,7 +295,7 @@ def step (s : State) (ev : Event) (env : Env) : State × Bool :=
     | .timerDebounce id gen => stepDebounce s id gen env
     | .timerWakeSettle gen => stepWakeSettle s gen env
     | .screenUnlocked => (stepUnlocked s env, false)
-    | .rescan => (reverify s env, false)
+    | .rescan => (recheckArmed (reverify s env) env, false)
     | .willSleep => stepSleep s env
     | .didWake => (stepWake s, false)
     | .other => (s, false)
@@ -280,7 +326,7 @@ theorem step_debounce (id : TokenID) (gen : Gen) :
 theorem step_wakeSettle (gen : Gen) :
     step s (.timerWakeSettle gen) env = stepWakeSettle s gen env := by simp [step, h]
 theorem step_unlocked : step s .screenUnlocked env = (stepUnlocked s env, false) := by simp [step, h]
-theorem step_rescan : step s .rescan env = (reverify s env, false) := by simp [step, h]
+theorem step_rescan : step s .rescan env = (recheckArmed (reverify s env) env, false) := by simp [step, h]
 theorem step_sleep : step s .willSleep env = stepSleep s env := by simp [step, h]
 theorem step_wake : step s .didWake env = (stepWake s, false) := by simp [step, h]
 theorem step_other : step s .other env = (s, false) := by simp [step, h]
@@ -448,6 +494,112 @@ theorem updateFn_armed {s : State} {id : TokenID} {v : Phase} (hv : v ≠ .armed
   · exact absurd h hv
   · exact h
 
+/-! ### The re-check of an armed key: what it can and cannot touch -/
+
+/-- A re-check answer changes nothing that decides a lock: pending removals, wake settling,
+    timers, the tracked keys and lock availability are all untouched. -/
+theorem stepRecheck_fields (s : State) (id : TokenID) (gen : Gen) (res : Verification) (env : Env) :
+    (stepRecheck s id gen res env).pendingRemoval = s.pendingRemoval ∧
+    (stepRecheck s id gen res env).wakeSettling = s.wakeSettling ∧
+    (stepRecheck s id gen res env).timers = s.timers ∧
+    (stepRecheck s id gen res env).seen = s.seen ∧
+    (stepRecheck s id gen res env).lockAvailable = s.lockAvailable := by
+  unfold stepRecheck
+  repeat (first | exact ⟨rfl, rfl, rfl, rfl, rfl⟩ | split)
+
+/-- A re-check answer about one key leaves every other key's phase alone. -/
+theorem stepRecheck_phase_other (s : State) (id : TokenID) (gen : Gen) (res : Verification) (env : Env)
+    (t : TokenID) (hne : t ≠ id) : (stepRecheck s id gen res env).phase t = s.phase t := by
+  unfold stepRecheck
+  split
+  · cases res with
+    | matched => rfl
+    | unreadable => rfl
+    | unmatched =>
+      simp only []
+      split
+      · simp [updateFn, hne]
+      · rfl
+  · rfl
+
+/-- A re-check answer never arms anything. -/
+theorem stepRecheck_armed (s : State) (id : TokenID) (gen : Gen) (res : Verification) (env : Env) :
+    ∀ t, (stepRecheck s id gen res env).phase t = .armed → s.phase t = .armed := by
+  intro t ht
+  unfold stepRecheck at ht
+  split at ht
+  · cases res with
+    | matched => exact ht
+    | unreadable => exact ht
+    | unmatched =>
+      simp only [] at ht
+      split at ht
+      · exact updateFn_armed (by simp) t ht
+      · exact ht
+  · exact ht
+
+/-- A re-check answer never marks a key as known-paired. -/
+theorem stepRecheck_knownPaired (s : State) (id : TokenID) (gen : Gen) (res : Verification) (env : Env) :
+    ∀ t, (stepRecheck s id gen res env).knownPaired t = true → s.knownPaired t = true := by
+  intro t ht
+  unfold stepRecheck at ht
+  split at ht
+  · cases res with
+    | matched => exact ht
+    | unreadable => exact ht
+    | unmatched =>
+      simp only [] at ht
+      split at ht
+      · simp only [updateFn] at ht
+        split at ht
+        · cases ht
+        · exact ht
+      · exact ht
+  · exact ht
+
+/-- A key that was armed still has a phase after its re-check answer (armed, or not paired). -/
+theorem stepRecheck_phase_self_ne_none (s : State) (id : TokenID) (gen : Gen) (res : Verification) (env : Env)
+    (ha : s.phase id = .armed) : (stepRecheck s id gen res env).phase id ≠ .none := by
+  unfold stepRecheck
+  split
+  · cases res with
+    | matched => simp [ha]
+    | unreadable => simp [ha]
+    | unmatched =>
+      simp only []
+      split
+      · simp [updateFn]
+      · simp [ha]
+  · simp [ha]
+
+/-- A re-scan's new re-check generations change no key's phase. -/
+theorem recheckArmed_fields (ids : List TokenID) : ∀ s : State,
+    let r := ids.foldl (fun acc id =>
+      if acc.phase id = .armed then
+        { acc with counter := acc.counter + 1, recheck := updateFn acc.recheck id (acc.counter + 1, (acc.recheck id).2) }
+      else acc) s
+    r.phase = s.phase ∧ r.knownPaired = s.knownPaired ∧ r.pendingRemoval = s.pendingRemoval ∧
+    r.wakeSettling = s.wakeSettling ∧ r.timers = s.timers ∧ r.seen = s.seen ∧ r.lockAvailable = s.lockAvailable := by
+  induction ids with
+  | nil => intro s; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | cons hd tl ih =>
+    intro s
+    simp only [List.foldl_cons]
+    split
+    · exact ih _
+    · exact ih s
+
+theorem recheckArmed_phase (s : State) (env : Env) : (recheckArmed s env).phase = s.phase :=
+  (recheckArmed_fields env.tokens s).1
+
+theorem recheckArmed_frame (s : State) (env : Env) : Frame s (recheckArmed s env) := by
+  obtain ⟨hph, hkp, hpr, hws, htm, hseen, hla⟩ := recheckArmed_fields env.tokens s
+  exact ⟨hla, hkp, hpr, hws, htm, fun t h => by rw [recheckArmed, hph] at h; exact h,
+    fun t h => by rw [recheckArmed, hseen]; exact h⟩
+
+theorem rescan_frame (s : State) (env : Env) : Frame s (recheckArmed (reverify s env) env) :=
+  Frame.trans (reverify_frame s env) (recheckArmed_frame _ env)
+
 theorem stepVerified_authorized (P : TokenID → Prop) (s : State) (id : TokenID) (gen : Gen)
     (res : Verification) (env : Env) (h : Authorized P s) (hM : res = .matched → P id) :
     Authorized P (stepVerified s id gen res env) := by
@@ -498,6 +650,9 @@ theorem stepVerified_authorized (P : TokenID → Prop) (s : State) (id : TokenID
             · split at ht <;> cases ht
             · exact h.armed_ok t ht
     · exact h
+  · exact ⟨fun t ht => h.kp_ok t (stepRecheck_knownPaired s id gen res env t ht),
+      fun t ht => h.armed_ok t (stepRecheck_armed s id gen res env t ht),
+      fun t g ht => h.pend_ok t g ((stepRecheck_fields s id gen res env).1 ▸ ht)⟩
   · exact h
 
 theorem stepRetry_frame (s : State) (id : TokenID) (gen : Gen) (env : Env) :
@@ -609,7 +764,7 @@ theorem step_authorized_and_safe (P : TokenID → Prop) (s : State) (ev : Event)
       exact ⟨(hA.of_frame (disarmOnUnlock_frame _ _)).of_frame (reverify_frame _ _), by simp⟩
     | rescan =>
       rw [step_rescan env hla]
-      exact ⟨hA.of_frame (reverify_frame _ _), by simp⟩
+      exact ⟨hA.of_frame (rescan_frame _ _), by simp⟩
     | willSleep =>
       rw [step_sleep env hla]
       simp only [stepSleep]
@@ -766,7 +921,7 @@ theorem stepVerified_fields (s : State) (id : TokenID) (gen : Gen) (res : Verifi
     (stepVerified s id gen res env).seen = s.seen ∧
     (stepVerified s id gen res env).lockAvailable = s.lockAvailable := by
   unfold stepVerified
-  repeat (first | exact ⟨rfl, rfl, rfl, rfl, rfl⟩ | split)
+  repeat (first | exact ⟨rfl, rfl, rfl, rfl, rfl⟩ | exact stepRecheck_fields s id gen res env | split)
 
 theorem stepVerified_phase_other (s : State) (id : TokenID) (gen : Gen) (res : Verification) (env : Env)
     (t : TokenID) (hne : t ≠ id) : (stepVerified s id gen res env).phase t = s.phase t := by
@@ -787,6 +942,7 @@ theorem stepVerified_phase_other (s : State) (id : TokenID) (gen : Gen) (res : V
             · exact hu _
             · split <;> exact hu _
     · rfl
+  · exact stepRecheck_phase_other s id gen res env t hne
   · rfl
 
 theorem stepVerified_phase_ne_none (s : State) (id : TokenID) (gen : Gen) (res : Verification) (env : Env)
@@ -893,7 +1049,12 @@ theorem step_tracked (s : State) (ev : Event) (env : Env) (hT : Tracked s) : Tra
     | screenUnlocked =>
       rw [step_unlocked env hla]
       exact reverify_tracked env (disarmOnUnlock_tracked env hT)
-    | rescan => rw [step_rescan env hla]; exact reverify_tracked env hT
+    | rescan =>
+      rw [step_rescan env hla]
+      have hR := reverify_tracked env hT
+      obtain ⟨hph, _, hpr, _, _, hseen, _⟩ := recheckArmed_fields env.tokens (reverify s env)
+      exact hR.of_frame_phase (fun t ht => by rw [recheckArmed, hph] at ht; exact ht)
+        (by rw [recheckArmed, hpr]) (by rw [recheckArmed, hseen])
     | willSleep =>
       rw [step_sleep env hla]
       simp only [stepSleep]
@@ -1034,7 +1195,7 @@ theorem step_timersOK (s : State) (ev : Event) (env : Env) (hK : TimersOK s) : T
     | screenUnlocked =>
       rw [step_unlocked env hla]
       exact (hK.of_frame (disarmOnUnlock_frame _ _)).of_frame (reverify_frame _ _)
-    | rescan => rw [step_rescan env hla]; exact hK.of_frame (reverify_frame _ _)
+    | rescan => rw [step_rescan env hla]; exact hK.of_frame (rescan_frame _ _)
     | willSleep =>
       rw [step_sleep env hla]
       simp only [stepSleep]
@@ -1137,7 +1298,7 @@ theorem pending_survives_or_locks (s : State) (ev : Event) (env : Env) (id : Tok
     | screenUnlocked =>
       rw [step_unlocked env hla]
       exact Or.inr (keep _ (Frame.trans (disarmOnUnlock_frame _ _) (reverify_frame _ _)))
-    | rescan => rw [step_rescan env hla]; exact Or.inr (keep _ (reverify_frame _ _))
+    | rescan => rw [step_rescan env hla]; exact Or.inr (keep _ (rescan_frame _ _))
     | willSleep =>
       rw [step_sleep env hla]
       simp only [stepSleep]
@@ -1192,7 +1353,7 @@ theorem armed_survives_or_locks (s : State) (ev : Event) (env : Env) (id : Token
       right; left
       by_cases e : id' = id
       · subst e
-        simp [stepVerified, ha]
+        simp [stepVerified, stepRecheck, ha, habs]
       · rw [stepVerified_phase_other s id' gen res env id (fun h => e h.symm)]; exact ha
     | timerVerifyRetry id' gen =>
       rw [step_retry env hla]
@@ -1228,7 +1389,9 @@ theorem armed_survives_or_locks (s : State) (ev : Event) (env : Env) (id : Token
     | screenUnlocked => exact absurd rfl hev
     | rescan =>
       rw [step_rescan env hla]
-      exact Or.inr (Or.inl (reverify_keeps_armed s env id ha))
+      refine Or.inr (Or.inl ?_)
+      rw [recheckArmed_phase]
+      exact reverify_keeps_armed s env id ha
     | willSleep =>
       rw [step_sleep env hla]
       simp only [stepSleep]
@@ -1331,7 +1494,7 @@ theorem Run.unavailable_never_pending {s : State} (h : Run s) (hla : s.lockAvail
         | screenUnlocked =>
           rw [step_unlocked env h0]
           exact ((reverify_frame _ env).la.trans (disarmOnUnlock_frame _ env).la).trans h0
-        | rescan => rw [step_rescan env h0]; exact (reverify_frame _ env).la.trans h0
+        | rescan => rw [step_rescan env h0]; exact (rescan_frame _ env).la.trans h0
         | willSleep =>
           rw [step_sleep env h0]
           simp only [stepSleep]
@@ -1528,8 +1691,209 @@ theorem recheck_covers_every_present_key (s : State) (ev : Event) (env : Env) (i
     rw [step_unlocked env hla]
     exact reverify_checks_present _ env id hpr
   · subst h
-    rw [step_rescan env hla]
+    rw [step_rescan env hla, recheckArmed_phase]
     exact reverify_checks_present _ env id hpr
+
+/-! ## The re-check of an armed key
+
+An armed key that stays plugged in is looked at again (Swift: every 30 s, and on a re-scan).
+What is proved about it, for every state:
+
+* `recheck_disarms_on_second_unmatched`: the second answer in a row that reads the key and
+  finds it not paired disarms it, and the guard forgets it was ever paired.
+* `recheck_first_unmatched_keeps_armed`: the first such answer does not.
+* `recheck_other_answers_keep_armed`: `matched` and `unreadable` never disarm.
+* `recheck_ignores_absent_or_stale`: an answer about a key that is not there, or to a re-check
+  that has been superseded, changes nothing at all.
+* `recheck_never_locks_or_touches_pending`: no answer to any check emits a lock or changes a
+  pending removal, so a re-check cannot cancel or cause a lock.
+* `armed_lost_only_for_a_stated_reason`: over ANY single event, an armed key stays armed unless
+  one of five named things happened.
+
+Not proved: that the re-check timer fires, or that macOS's answer is right. Two wrong answers in
+a row from macOS would disarm a paired key; the menu would then say so. -/
+
+theorem recheck_disarms_on_second_unmatched (s : State) (env : Env) (id : TokenID) (g : Gen)
+    (hla : s.lockAvailable = true) (ha : s.phase id = .armed) (hpr : env.present id = true)
+    (hg : (s.recheck id).1 = g) (hstrikes : (s.recheck id).2 ≥ 1) :
+    (step s (.verified id g .unmatched) env).1.phase id = .unarmed g 0 0 .unpaired ∧
+    (step s (.verified id g .unmatched) env).1.knownPaired id = false := by
+  have h2 : (s.recheck id).2 + 1 ≥ 2 := by omega
+  simp [step, hla, stepVerified, stepRecheck, ha, hpr, hg, h2, updateFn]
+
+theorem recheck_first_unmatched_keeps_armed (s : State) (env : Env) (id : TokenID) (g : Gen)
+    (ha : s.phase id = .armed) (hstrikes : (s.recheck id).2 = 0) :
+    (step s (.verified id g .unmatched) env).1.phase id = .armed := by
+  by_cases hla : s.lockAvailable = false
+  · simp [step, hla, ha]
+  · have hla' : s.lockAvailable = true := by simpa using hla
+    rw [step_verified env hla']
+    simp only [stepVerified, ha, stepRecheck, hstrikes]
+    split
+    · simp [ha]
+    · exact ha
+
+theorem recheck_other_answers_keep_armed (s : State) (env : Env) (id : TokenID) (g : Gen)
+    (res : Verification) (ha : s.phase id = .armed) (hres : res ≠ .unmatched) :
+    (step s (.verified id g res) env).1.phase id = .armed := by
+  by_cases hla : s.lockAvailable = false
+  · simp [step, hla, ha]
+  · cases res with
+    | unmatched => exact absurd rfl hres
+    | matched =>
+      rw [step_verified env (by simpa using hla)]
+      simp only [stepVerified, ha, stepRecheck]
+      split <;> simp [ha]
+    | unreadable =>
+      rw [step_verified env (by simpa using hla)]
+      simp only [stepVerified, ha, stepRecheck]
+      split <;> simp [ha]
+
+theorem recheck_ignores_absent_or_stale (s : State) (env : Env) (id : TokenID) (g : Gen)
+    (res : Verification) (ha : s.phase id = .armed)
+    (h : env.present id = false ∨ (s.recheck id).1 ≠ g) :
+    (step s (.verified id g res) env).1 = s := by
+  by_cases hla : s.lockAvailable = false
+  · simp [step, hla]
+  · rcases h with h | h
+    · simp [step, hla, stepVerified, stepRecheck, ha, h]
+    · simp [step, hla, stepVerified, stepRecheck, ha, h]
+
+theorem recheck_never_locks_or_touches_pending (s : State) (env : Env) (id : TokenID) (g : Gen)
+    (res : Verification) :
+    (step s (.verified id g res) env).2 = false ∧
+    (step s (.verified id g res) env).1.pendingRemoval = s.pendingRemoval ∧
+    (step s (.verified id g res) env).1.timers = s.timers := by
+  by_cases hla : s.lockAvailable = false
+  · simp [step, hla]
+  · have hla' : s.lockAvailable = true := by simpa using hla
+    rw [step_verified env hla']
+    obtain ⟨hp, _, ht, _, _⟩ := stepVerified_fields s id g res env
+    exact ⟨rfl, hp, ht⟩
+
+/-- **An armed key stays armed unless one of five named things happened.** For any state and
+    any single event, a key that was armed is still armed afterwards, except when:
+    its removal was reported; or it was absent when a wake settled or the screen was unlocked;
+    or the guard was (re)started; or this was at least the second answer in a row, to its
+    current re-check, that read the key while it was plugged in and found it not paired. -/
+theorem armed_lost_only_for_a_stated_reason (s : State) (ev : Event) (env : Env) (id : TokenID)
+    (ha : s.phase id = .armed) :
+    (step s ev env).1.phase id = .armed ∨
+    ev = .tokenRemoved id ∨
+    (env.present id = false ∧ ((∃ g, ev = .timerWakeSettle g) ∨ ev = .screenUnlocked)) ∨
+    ev = .start ∨
+    (∃ g, ev = .verified id g .unmatched ∧ env.present id = true ∧
+      (s.recheck id).1 = g ∧ (s.recheck id).2 ≥ 1) := by
+  cases hla : s.lockAvailable with
+  | false => rw [step_unavailable ev env hla]; exact Or.inl ha
+  | true =>
+    cases ev with
+    | start => exact Or.inr (Or.inr (Or.inr (Or.inl rfl)))
+    | tokenInserted id' =>
+      rw [step_inserted env hla]
+      left
+      split
+      · rename_i hc
+        have hne : id ≠ id' := by
+          intro e; subst e
+          have := hc.2
+          simp [ha, needsFreshCheck] at this
+        simp [beginVerify, updateFn, hne, ha]
+      · exact ha
+    | tokenRemoved id' =>
+      by_cases e : id' = id
+      · subst e; exact Or.inr (Or.inl rfl)
+      · left
+        rw [step_removed env hla]
+        simp only [stepRemoved]
+        have hne : id ≠ id' := fun h => e h.symm
+        split <;> simp [updateFn, hne, ha]
+    | verified id' gen res =>
+      rw [step_verified env hla]
+      by_cases e : id' = id
+      · subst e
+        by_cases hdis : res = .unmatched ∧ env.present id' = true ∧ (s.recheck id').1 = gen ∧ (s.recheck id').2 ≥ 1
+        · obtain ⟨hr, hp, hg, hs⟩ := hdis
+          subst hr
+          exact Or.inr (Or.inr (Or.inr (Or.inr ⟨gen, rfl, hp, hg, hs⟩)))
+        · left
+          simp only [stepVerified, ha, stepRecheck]
+          split
+          · rename_i hc
+            cases res with
+            | matched => simp [ha]
+            | unreadable => exact ha
+            | unmatched =>
+              simp only []
+              split
+              · rename_i h2
+                exact absurd ⟨rfl, hc.2, hc.1, by omega⟩ hdis
+              · simp [ha]
+          · exact ha
+      · left
+        rw [stepVerified_phase_other s id' gen res env id (fun h => e h.symm)]; exact ha
+    | timerVerifyRetry id' gen =>
+      rw [step_retry env hla]
+      left
+      by_cases e : id' = id
+      · subst e
+        simp [stepRetry, ha]
+      · rw [stepRetry_phase_other s id' gen env id (fun h => e h.symm)]; exact ha
+    | timerDebounce id' gen =>
+      rw [step_debounce env hla]
+      left
+      simp only [stepDebounce]
+      split
+      · split
+        · split
+          · rename_i hn
+            have hne : id ≠ id' := by
+              intro e; subst e
+              simp [ha, needsFreshCheck] at hn
+            simp [beginVerify, updateFn, hne, ha]
+          · exact ha
+        · rw [requestLock_phase]; exact ha
+      · exact ha
+    | timerWakeSettle gen =>
+      cases hp : env.present id with
+      | false => exact Or.inr (Or.inr (Or.inl ⟨rfl, Or.inl ⟨gen, rfl⟩⟩))
+      | true =>
+        left
+        rw [step_wakeSettle env hla]
+        simp only [stepWakeSettle]
+        split
+        · have h1 : (settleChecks s env (settleBase s gen)).phase id = .armed := by
+            apply verifyEach_keeps_armed
+            · intro acc h; simp [h, needsFreshCheck]
+            · exact ha
+          have h3 : (disarmAbsent (settleChecks s env (settleBase s gen)) env).phase id = .armed := by
+            simp [disarmAbsent, h1, hp]
+          split
+          · exact reverify_keeps_armed _ env id (by rw [requestLock_phase]; exact h3)
+          · exact reverify_keeps_armed _ env id h3
+        · exact ha
+    | screenUnlocked =>
+      cases hp : env.present id with
+      | false => exact Or.inr (Or.inr (Or.inl ⟨rfl, Or.inr rfl⟩))
+      | true =>
+        left
+        rw [step_unlocked env hla]
+        exact reverify_keeps_armed _ env id (by simp [disarmOnUnlock, ha, hp])
+    | rescan =>
+      left
+      rw [step_rescan env hla, recheckArmed_phase]
+      exact reverify_keeps_armed s env id ha
+    | willSleep =>
+      left
+      rw [step_sleep env hla]
+      simp only [stepSleep]
+      apply verifyEach_keeps_armed
+      · intro acc h; simp [h]
+      · split
+        · rw [requestLock_phase]; exact ha
+        · exact ha
+    | didWake => rw [step_wake env hla]; exact Or.inl ha
+    | other => rw [step_other env hla]; exact Or.inl ha
 
 end WalkAwayCore
 

@@ -6,9 +6,9 @@ This project locks a screen when a key is pulled. The failure that matters is th
 
 The decision logic is a pure state machine. It is checked three ways, all run by `swift test` and by CI on every pull request.
 
-**Unit tests** (`Tests/WalkAwayCoreTests/GuardCoreTests.swift`): 27 scenarios, including the two regressions found in v0.2.0 (sleep disarming the guard; a stale retry timer cancelling a pending lock).
+**Unit tests** (`Tests/WalkAwayCoreTests/GuardCoreTests.swift`): 27 scenarios, including the two regressions found in v0.2.0 (sleep disarming the guard; a stale retry timer cancelling a pending lock). `ArmedRecheckTests.swift` adds 16 for the re-check of an armed key (section 3f).
 
-**Bounded exhaustive check** (`ExhaustiveTests.swift`): a model with one paired key, one unpaired key, a screen and a clock is driven through every sequence of 17 actions (insert, pull, unreported pull during sleep, sleep, wake, unlock with and without its notification, manual lock, re-scan, spurious insert report, slow certificate publication, and four lengths of waiting) up to a fixed length, from two starting states. After every step four properties are checked:
+**Bounded exhaustive check** (`ExhaustiveTests.swift`): a model with one paired key, one unpaired key, a screen and a clock is driven through every sequence of 18 actions (insert, pull, unreported pull during sleep, sleep, wake, unlock with and without its notification, manual lock, re-scan, spurious insert report, slow certificate publication, un-pairing or re-pairing the key while it is in, and four lengths of waiting) up to a fixed length, from two starting states. After every step five properties are checked:
 
 | | Property |
 |---|---|
@@ -16,12 +16,15 @@ The decision logic is a pure state machine. It is checked three ways, all run by
 | S2 | A lock is never requested unless the paired key had been armed. |
 | L1 | If the paired key leaves an armed, unlocked Mac and stays away, the screen ends up locked: within 7 s when awake, or within 7 s of the next wake. |
 | L2 | If the paired key is in, readable, and the Mac is awake and unlocked, the guard is armed within 100 s with no further events. |
+| L3 | If the key is in, readable, no longer paired, and the Mac is awake and unlocked, the guard is not armed within 100 s with no further events. |
 
-Result at the time of writing: depth 5 (the CI default), 296,858 states, no violation. Depth 6 (`WALKAWAY_CHECK_DEPTH=6 swift test --filter testEverySequenceUpToDepth`), 3,125,747 states, no violation. A second test runs 3,000 seeded random sequences of up to 60 actions (93,127 steps), no violation.
+S1, S2 and L1 are about a key the guard armed, whatever happened to its pairing afterwards.
+
+Result at the time of writing (18 actions, 0.4.0): depth 5 (the CI default), 463,675 states, no violation. Depth 6 (`WALKAWAY_CHECK_DEPTH=6 swift test --filter testEverySequenceUpToDepth`), 5,339,881 states, no violation. A second test runs 3,000 seeded random sequences of up to 60 actions (97,691 steps), no violation.
 
 **The check was itself checked.** Six bugs were planted one at a time (both v0.2.0 regressions among them); the exhaustive test produced a counterexample for each. A check that cannot fail proves nothing.
 
-**Lean 4 model with proofs for traces of any length** (`lean/WalkAwayCore.lean`, pinned to `leanprover/lean4:v4.33.0`). CI type-checks it with no errors or warnings, no `sorry`, and `#print axioms` on 17 theorems showing only Lean's standard `propext`, `Quot.sound` and `Classical.choice`.
+**Lean 4 model with proofs for traces of any length** (`lean/WalkAwayCore.lean`, pinned to `leanprover/lean4:v4.33.0`). CI type-checks it with no errors or warnings, no `sorry`, and `#print axioms` on 23 theorems showing only Lean's standard `propext`, `Quot.sound` and `Classical.choice`.
 
 The model mirrors `GuardCore.handle` one event at a time, including the order in which generation numbers are handed out. Proved:
 
@@ -36,17 +39,24 @@ The model mirrors `GuardCore.handle` one event at a time, including the order in
 | L2b | `known_key_arms_while_unreadable` | A key already verified in this session arms even when its certificates cannot be read (re-insertion at the lock screen). |
 | L2c | `stale_answer_changes_nothing` | An answer to an earlier check of a key leaves the state exactly as it was. |
 | L2d | `recheck_covers_every_present_key` | After start, an unlock, or a re-scan (what the 30 s recheck delivers), every present key is armed or has a check in progress. No present key is left in a dead end. |
+| R1 | `recheck_disarms_on_second_unmatched` | An armed, present key whose current re-check gets a second answer in a row of "read, and not paired" is disarmed, and is no longer remembered as paired. |
+| R2 | `recheck_first_unmatched_keeps_armed` | The first such answer leaves it armed. |
+| R3 | `recheck_other_answers_keep_armed` | An answer of "matched" or "unreadable" never disarms an armed key. |
+| R4 | `recheck_ignores_absent_or_stale` | An answer about an armed key that is absent, or to a re-check that has been superseded, leaves the state exactly as it was. |
+| R5 | `recheck_never_locks_or_touches_pending` | No answer to any check emits a lock, changes a pending removal, or changes the lock timers. |
+| R6 | `armed_lost_only_for_a_stated_reason` | Over any single event, an armed key is still armed afterwards unless: its removal was reported; it was absent when a wake settled or the screen was unlocked; the guard was started; or R1 applied. |
 
-L1b is the general form of "a stale retry cannot cancel a pending lock": no event of any kind can.
+L1b is the general form of "a stale retry cannot cancel a pending lock": no event of any kind can. R5 and R6 say the same of the re-check: it can take `Armed` away from a key that is plugged in, and it can do nothing else to the lock.
 
-**The model is tied to the code by replay, not by reading.** `swift test` records 122,388 real `GuardCore.handle` calls over 2,000 seeded random runs (every event kind occurs). `lean --run lean/WalkAwayCore.lean <trace>` replays each call through the Lean `step` function and fails on the first difference in: lock emitted, generation counter, each key's phase, each key's pending removal, and whether a wake is settling. CI runs both halves. Five bugs planted in the Swift core (both v0.2.0 regressions among them) each produced a mismatch.
+**The model is tied to the code by replay, not by reading.** `swift test` records 137,105 real `GuardCore.handle` calls over 2,008 runs: 2,000 seeded random ones (every event kind occurs; the re-check disarms an armed key 184 times) and 8 scripted ones that put the re-check's rarer orderings in the trace on purpose. `lean --run lean/WalkAwayCore.lean <trace>` replays each call through the Lean `step` function and fails on the first difference in: lock emitted, generation counter, each key's phase, each key's pending removal, and whether a wake is settling. CI runs both halves. Five bugs planted in the Swift core (both v0.2.0 regressions among them) each produced a mismatch. For the re-check, eight more were planted one at a time (three answers needed instead of two; a match that does not clear the count; "unreadable" clearing the count; an answer about an absent key counting; a stale answer accepted; a disarm that still remembers the key as paired; a re-scan that forgets the count; and, in the model, a re-scan that hands out no new generation) and each produced a mismatch. The scripted runs exist because the random ones were not enough: with only the random runs, "a match that does not clear the count" (planted in the model) and "an answer about an absent key counting" both replayed clean.
 
 ### What this does not establish
 
 - **That a scheduled timer is delivered.** L1a to L1c say what happens when the timer fires. Delivering it is the macOS shell's job (`Task.sleep`), which is outside the model.
 - **L2 as a timed, end-to-end statement.** "A present, readable paired key is armed within 100 s" is checked by the bounded Swift search only. Lean proves the pieces that need no clock (L2a to L2d). It does not prove that a check's answer arrives or that the recheck timer fires, because the model does not track verification requests or those timers. Two planted model bugs (a recheck that skips keys judged unpaired; a matched answer that does not arm) each broke a proof.
 - **Anything about time.** The Lean model has no durations. The 0.4 s, 5 s and 30 s figures are covered by the Swift tests.
-- **Agreement beyond the replayed traces.** The replay shows the model and the code agree on those 122,388 calls with two keys. It is evidence, not a proof of equivalence.
+- **That macOS's answer to a check is right.** The re-check believes what it reads. Two wrong "not paired" answers in a row disarm a paired key (the menu then says so).
+- **Agreement beyond the replayed traces.** The replay shows the model and the code agree on those 137,105 calls with two keys. It is evidence, not a proof of equivalence.
 - **What macOS does.** That `TKTokenWatcher` reports insertions, that removals while awake are reported, and that the lock call locks.
 - **An unreported removal while awake.** No event tells the guard about it. The guard only catches unreported removals at wake.
 
@@ -270,13 +280,46 @@ Checks after these fixes: 43 Swift tests; `test-install-flow.sh` 66 checks over 
 
 **A tag on the wrong commit (18 Dec 2026).** The merge instructions for this branch had seven steps. The owner's terminal output shows steps 1, 2 and 4 to 7 run and step 3, the merge itself, not run. So `git push origin main` reported "Everything up-to-date", and the signed tag `v0.3.1` was created and pushed on the unchanged `main`: the same commit as `v0.3.0` (`17040b7`, read through GitHub's API). The final install on `main` printed `Installed ithelp-smartcard-guard 0.3.0`, and the owner noticed the menu bar had gone back to the old look. The instructions gave no expected output for the merge step, so nothing flagged the miss until then; that was a fault in the instructions. The ruleset "release tags are permanent" forbids moving or deleting the tag, so it stays, the branch was renumbered 0.3.2, and `SECURITY.md` says there is no 0.3.1 release. Before the miss, the same output shows this branch at `33aaff8` installing as 0.3.1 and ending `ARMED` on the Mac.
 
+## 3f. An armed key is now looked at again (0.4.0, 18 Dec 2026)
+
+This is the fix for known weakness 11 as it stood up to 0.3.2: a key un-paired while plugged in went on showing `Armed`. It is the first change to the lock logic since `e17a654`.
+
+**The rule.** While a key is armed and plugged in, the guard checks it again every 30 s and on "Re-scan Keys". Two checks in a row that read its certificates and find none paired to the account disarm it; the second comes 2 s after the first. One such answer, an unreadable key, an absent key, or an answer to a superseded check changes nothing. A disarmed key is forgotten as "paired", so it cannot come back as armed from an unreadable read. It goes into the ordinary 30 s check for unarmed keys and arms again when it matches.
+
+**Why two answers.** "Not paired" is the one answer that can switch the lock off, so one wrong answer from the system must not be enough. For the same reason the shell no longer reports a failure to read the account's pairing list as "not paired": `verifyToken` now answers "unreadable" for that, and logs it once.
+
+**Checked here (Linux, Swift 6 toolchain; Lean 4.33.0), by running:**
+
+- 59 Swift tests pass (43 before). The 16 new ones are in `ArmedRecheckTests.swift`.
+- Six bugs planted one at a time in the new code (never disarms; disarms on the first answer; no check that the key is present; a re-scan that keeps the old generation; a disarm that still remembers the key as paired; "unreadable" counted as "not paired") each failed at least one test. The first also failed the exhaustive check on L3.
+- The Lean file type-checks with no output. `#print axioms` on the 23 listed theorems reports only `propext`, `Quot.sound` and `Classical.choice`.
+- The replay agrees on 137,105 calls, and the eight planted bugs above each break it.
+
+**Run on the owner's Mac at `3d06c40` (18 Dec 2026; terminal output, guard log and screenshots read directly; times are UTC). One run of each:**
+
+- `install.sh` on the branch printed `Installed ithelp-smartcard-guard 0.4.0` and ended `ARMED`. The log has the guard armed at 17:41:25.797.
+- **Un-pair while armed.** `sudo sc_auth unpair -u <user> -h <hash>` returned with no output; the terminal prompt shows 09:43 local when it was started. Log: 17:44:04.684 "was read and did not match a paired identity. Still armed; checking once more before disarming", then 17:44:06.763 "DISARMED: pulling it will NOT lock", 2.08 s later. Screenshots three seconds apart show the menu bar going from the green ring and `ARMED` to an amber ring with a warning triangle and `UNARMED`. `--status` afterwards: `UNARMED_KEY_NOT_PAIRED`, `armed_keys: 0`, `paired_identity_count: 0`.
+- **How long it took is bounded, not measured.** The second at which the un-pair completed was not recorded, only the minute, so the delay was under about 65 s. The looks are not exactly 30 s apart: one was due at 17:43:55.8 by the arming time and came at 17:44:04.7, about 1.8 s late per 30 s cycle. The cause is not established (timer slack in `Task.sleep` is a guess). So the worst case after an un-pair is nearer 35 s than 32 s.
+- **Pulling the disarmed key.** Four screenshots over 13 s (18:14:45 to 18:14:58) show the plain ring and `NO KEY` with the desktop in view. The log has no line between 17:44:06 and 18:17:13: no removal, no lock.
+- **Plugging it back in, and pairing again.** The menu bar showed an amber ring with an hourglass and `CHECKING`. macOS itself put up its "SmartCard Pairing" notice. After **Pair** it asked, in this order (screenshots): "Do you want to connect the inserted SmartCard with the current user?"; Touch ID or the account password; the card's PIN; the login keychain password. Log: 18:17:13.720 "not paired ... checking again every 30 s" (the two minutes of fast polling ran out while the dialogs were open), then 18:17:45.417 `ARMED`, on the next 30 s look. `--status`: `ARMED`, `paired_identity_count: 1`.
+- **An ordinary pull afterwards.** Log: 18:19:13.176 "removed; confirming after 400 ms"; 18:19:13.643 `LOCKING` (0.467 s after the removal); 18:19:13.894 "Lock confirmed" (0.718 s after the removal); 18:19:18.381 `ARMED ... (verified earlier in this session)` with the key back in at the lock screen; the display wake was asked for twice. One pull, through the dock. The owner then unlocked with the YubiKey PIN (his statement), so the pairing made through the macOS dialog a few minutes earlier works at the lock screen.
+
+**Not established:**
+
+- Anything above a second time, on a second Mac, or with the key not behind the dock.
+- That the shell's new "could not read the pairing list" path does what the code says. It needs an Open Directory failure, which was not produced.
+- A re-check answering behind the lock screen for longer than 30 s, a re-scan of an armed key from the menu, and a key un-paired while the Mac sleeps. Covered by the unit tests and the model only.
+- What the 30 s look costs. It is one certificate query and one Open Directory query per armed key. The unarmed look has done the same since 0.2; idle CPU has not been measured with the armed one.
+- The log line for an armed key behind the lock screen: each lock that lasts over 30 s will add one "certificates not readable yet" line. Expected from the code, not seen.
+
 ## 4. Not yet run by anyone
 
 Each line is a claim the code makes that no test or person has confirmed. Cheapest test first.
 
 | Not established | Test |
 |---|---|
-| The amber, red and uncoloured menu-bar states; the welcome dialog; the lock-not-confirmed dialog; the wording of the Quit dialog. Only the green armed item and the Check Setup window have been seen | Unlock with the key out and look at the menu bar; unpair and re-plug for amber; take a screenshot of the Quit dialog |
+| The red menu-bar states (`Lock off`, `Check lock`), the amber `Locking` state, the welcome dialog, the lock-not-confirmed dialog, and the wording of the Quit dialog. Seen so far: green `Armed`, plain `No key`, amber `Unarmed` and amber `Checking` (section 3f), and the Check Setup window | Take a screenshot of the Quit dialog; the red states cannot be forced safely |
+| "Re-scan Keys" on an armed key (0.4.0), and the time from an un-pair to `Unarmed` measured to the second | Note the clock second when the un-pair returns; choose Re-scan Keys with an armed key and read the log |
 | What happens when a lock is NOT confirmed. Every pull logged so far was confirmed, so the `Check lock` path has never run on a Mac | Cannot be forced safely; watch for it |
 | Sleep behaviour on real hardware (reported and unreported removals, dock re-enumeration on wake) | Sleep with the key in, pull it, wake; repeat docked; read the log |
 | The AES192 branch of `provision-key.sh` on a real key | Run it on a firmware 5.4+ key (a YubiKey 5C NFC with 5.8) |

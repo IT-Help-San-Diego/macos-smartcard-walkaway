@@ -66,6 +66,7 @@ final class GuardController: NSObject {
     private var lastLockAt: Date?
     private var lastLockConfirmed: Bool?
     private var lastReadStatus: [String: OSStatus] = [:]
+    private var pairingListUnreadableLogged = false
     private var lastWritten: AgentState?
     private var alertShowing = false
     private var welcomeScheduled = false
@@ -167,10 +168,15 @@ final class GuardController: NSObject {
     private func perform(_ effect: Effect) {
         switch effect {
         case .verify(let tokenID, let generation):
-            let (result, status) = verifyToken(tokenID)
-            if result == .unreadable, lastReadStatus[tokenID] != status {
+            let (result, status, pairingListReadable) = verifyToken(tokenID)
+            if !pairingListReadable {
+                if !pairingListUnreadableLogged {
+                    Log.write("Could not read this account's paired identities from Open Directory. That is not the same as \"not paired\": key \(tokenID) is treated as unreadable and keeps its current state.")
+                }
+            } else if result == .unreadable, lastReadStatus[tokenID] != status {
                 Log.write("Key \(tokenID): certificates not readable yet (Security status \(status)).")
             }
+            pairingListUnreadableLogged = !pairingListReadable
             lastReadStatus[tokenID] = status
             send(.verified(tokenID, generation: generation, result))
 

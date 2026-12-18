@@ -17,6 +17,10 @@ import Foundation
 ///   A stale verification retry can never cancel a pending lock.
 /// - Sleep does not disarm. A key pulled just before or during sleep still locks.
 /// - If the lock function is unavailable, nothing arms and the state says so.
+/// - An armed key is checked again while it stays in (every `slowRecheck`, and on a re-scan).
+///   It is disarmed only when two checks in a row read its certificates and find none of them
+///   paired to this account. One such answer, an unreadable key, or an absent key never disarms,
+///   and a check of an armed key can never cancel or delay a lock.
 
 public typealias TokenID = String
 
@@ -46,6 +50,8 @@ public enum TimerKey: Hashable, Sendable {
     case debounce(TokenID, UInt64)
     case wakeSettle(UInt64)
     case lockCheck(UInt64, attempt: Int)
+    /// Time to look again at a key that is armed and still plugged in.
+    case armedRecheck(TokenID, UInt64)
 }
 
 public enum Event: Equatable, Sendable {
@@ -171,6 +177,11 @@ public struct GuardConfig: Equatable, Sendable {
     /// again this often for as long as it stays in. This is the only recurring timer, and it
     /// exists so that a missed notification or a late pairing cannot leave the guard unarmed.
     public var slowRecheck: TimeInterval = 30.0
+    /// An armed key that stays in is checked again every `slowRecheck`. It is disarmed only
+    /// after this many checks in a row find it readable and not paired, so that one wrong
+    /// answer from the system cannot switch the lock off. The repeat check comes after
+    /// `pairingPollInterval`.
+    public var unpairConfirmations: Int = 2
 
     public init() {}
 }
@@ -190,7 +201,16 @@ public struct GuardCore: Sendable {
     public let config: GuardConfig
     public let lockAvailable: Bool
 
+    /// The live re-check of an armed key: its generation, and how many checks in a row have
+    /// found the key readable and not paired.
+    struct Recheck: Equatable, Sendable {
+        var generation: UInt64
+        var strikes: Int
+    }
+
     private(set) var phases: [TokenID: Phase] = [:]
+    /// One entry per armed key, and none for any other key.
+    private(set) var rechecks: [TokenID: Recheck] = [:]
     private(set) var knownPaired: Set<TokenID> = []
     private(set) var pendingRemoval: [TokenID: UInt64] = [:]
     private(set) var wakeSettling: UInt64?
@@ -262,6 +282,7 @@ public struct GuardCore: Sendable {
         case .tokenRemoved(let id):
             let wasArmed = phases[id] == .armed
             phases[id] = nil
+            rechecks[id] = nil
             guard wasArmed else { break }
             let gen = next()
             pendingRemoval[id] = gen
@@ -273,6 +294,10 @@ public struct GuardCore: Sendable {
             }
 
         case .verified(let id, let generation, let result):
+            if phases[id] == .armed {
+                answerArmedRecheck(id, generation, result, env, &out)
+                break
+            }
             guard case .unarmed(let gen, let attempt, let polls, let standing)? = phases[id], gen == generation else {
                 break // answer to a check that has been superseded
             }
@@ -287,10 +312,10 @@ public struct GuardCore: Sendable {
             switch result {
             case .matched:
                 knownPaired.insert(id)
-                arm(id, why: "certificate matches a paired identity", env, &out)
+                arm(id, generation: gen, why: "certificate matches a paired identity", env, &out)
                 return out
             case .unreadable where knownPaired.contains(id):
-                arm(id, why: "verified earlier in this session", env, &out)
+                arm(id, generation: gen, why: "verified earlier in this session", env, &out)
                 return out
             case .unreadable where env.screenLocked:
                 newStanding = .awaitingUnlock
@@ -338,6 +363,16 @@ public struct GuardCore: Sendable {
             }
             out.append(.verify(id, generation: gen))
 
+        case .timer(.armedRecheck(let id, let generation)):
+            guard phases[id] == .armed, rechecks[id]?.generation == generation else { break }
+            if env.presentTokens.contains(id) {
+                out.append(.verify(id, generation: generation))
+            } else {
+                // Absent with no removal reported. That is for the removal and wake paths to
+                // judge, never this one. Keep looking so the key is not forgotten.
+                out.append(.schedule(.armedRecheck(id, generation), after: config.slowRecheck))
+            }
+
         case .timer(.debounce(let id, let generation)):
             guard pendingRemoval[id] == generation else { break }
             pendingRemoval[id] = nil
@@ -367,6 +402,7 @@ public struct GuardCore: Sendable {
             // A removal the system never reported: armed before sleep, absent now.
             for id in armedTokens.sorted() where !env.presentTokens.contains(id) {
                 phases[id] = nil
+                rechecks[id] = nil
                 missing.append(id)
             }
             if !missing.isEmpty {
@@ -395,6 +431,7 @@ public struct GuardCore: Sendable {
             // report, not a reason to lock the person who is sitting there.
             for id in armedTokens.sorted() where !env.presentTokens.contains(id) && pendingRemoval[id] == nil {
                 phases[id] = nil
+                rechecks[id] = nil
                 out.append(.log("Key \(id) was armed but is absent after unlock; disarmed."))
             }
             reverifyUnarmed(env, &out)
@@ -406,6 +443,12 @@ public struct GuardCore: Sendable {
 
         case .rescan:
             reverifyUnarmed(env, &out)
+            // A re-scan also looks again at every armed key that is in, at once.
+            for id in env.presentTokens.sorted() where phases[id] == .armed {
+                let gen = next()
+                rechecks[id] = Recheck(generation: gen, strikes: rechecks[id]?.strikes ?? 0)
+                out.append(.verify(id, generation: gen))
+            }
 
         case .willSleep:
             wakeSettling = nil
@@ -462,12 +505,49 @@ public struct GuardCore: Sendable {
         }
     }
 
-    private mutating func arm(_ id: TokenID, why: String, _ env: Environment, _ out: inout [Effect]) {
+    private mutating func arm(_ id: TokenID, generation: UInt64, why: String, _ env: Environment, _ out: inout [Effect]) {
         phases[id] = .armed
+        rechecks[id] = Recheck(generation: generation, strikes: 0)
         out.append(.log("ARMED for paired key \(id) (\(why))."))
         if env.screenLocked {
             out.append(.wakeDisplay)
         }
+        out.append(.schedule(.armedRecheck(id, generation), after: config.slowRecheck))
+    }
+
+    /// The answer to a re-check of an armed key. This never emits a lock and never touches a
+    /// pending removal. It can do one thing to the lock logic: disarm a key that is plugged in,
+    /// after `unpairConfirmations` readable-and-not-paired answers in a row.
+    private mutating func answerArmedRecheck(_ id: TokenID, _ generation: UInt64, _ result: Verification,
+                                             _ env: Environment, _ out: inout [Effect]) {
+        guard var recheck = rechecks[id], recheck.generation == generation else {
+            return // answer to a re-check that has been superseded
+        }
+        guard env.presentTokens.contains(id) else {
+            out.append(.schedule(.armedRecheck(id, generation), after: config.slowRecheck))
+            return
+        }
+        var delay = config.slowRecheck
+        switch result {
+        case .matched:
+            recheck.strikes = 0
+        case .unreadable:
+            break // says nothing either way (the lock screen, for one); stay armed
+        case .unmatched:
+            recheck.strikes += 1
+            if recheck.strikes >= config.unpairConfirmations {
+                rechecks[id] = nil
+                knownPaired.remove(id)
+                phases[id] = .unarmed(generation: generation, attempt: 0, pollsLeft: 0, standing: .unpaired)
+                out.append(.log("Key \(id) is plugged in but is no longer paired to this account. DISARMED: pulling it will NOT lock. Checking again every \(Int(config.slowRecheck)) s."))
+                out.append(.schedule(.verifyRetry(id, generation), after: config.slowRecheck))
+                return
+            }
+            delay = config.pairingPollInterval
+            out.append(.log("Armed key \(id) was read and did not match a paired identity. Still armed; checking once more before disarming."))
+        }
+        rechecks[id] = recheck
+        out.append(.schedule(.armedRecheck(id, generation), after: delay))
     }
 
     private mutating func requestLock(_ reason: String, _ env: Environment, _ out: inout [Effect]) {

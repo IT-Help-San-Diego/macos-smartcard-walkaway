@@ -11,7 +11,7 @@ import Security
 import SystemConfiguration
 import WalkAwayCore
 
-let guardVersion = "0.3.2"
+let guardVersion = "0.4.0"
 let guardLabel = "tech.it-help.smartcard-guard"
 let guardBinaryName = "ithelp-smartcard-guard"
 
@@ -57,8 +57,12 @@ func isEnforceSmartCardEnabled() -> Bool {
 
 /// SHA-1 public-key hashes of the smart cards paired with a local account, read from the
 /// account's `;tokenidentity;<hash>` AuthenticationAuthority entries.
-func pairedTokenHashes(forUser user: String = NSUserName()) -> Set<String> {
-    var hashes = Set<String>()
+///
+/// `nil` means the account's record could not be read (an Open Directory error), which says
+/// nothing about pairing. An account that was read and has no paired card gives an empty set.
+/// The difference matters: "could not read" must never be taken for "not paired", because
+/// "not paired" twice in a row disarms an armed key.
+func readPairedTokenHashes(forUser user: String = NSUserName()) -> Set<String>? {
     guard let session = ODSession.default(),
           let node = try? ODNode(session: session, type: ODNodeType(kODNodeTypeLocalNodes)),
           let query = try? ODQuery(
@@ -70,11 +74,16 @@ func pairedTokenHashes(forUser user: String = NSUserName()) -> Set<String> {
               returnAttributes: [kODAttributeTypeAuthenticationAuthority],
               maximumResults: 1
           ),
-          let records = try? query.resultsAllowingPartial(false) as? [ODRecord],
-          let record = records.first,
-          let authorities = try? record.values(forAttribute: kODAttributeTypeAuthenticationAuthority) as? [String]
+          let records = try? query.resultsAllowingPartial(false) as? [ODRecord]
     else {
-        return hashes
+        return nil
+    }
+    var hashes = Set<String>()
+    guard let record = records.first else {
+        return hashes // no such local account: nothing is paired to it
+    }
+    guard let authorities = try? record.values(forAttribute: kODAttributeTypeAuthenticationAuthority) as? [String] else {
+        return nil
     }
     for entry in authorities {
         let parts = entry.split(separator: ";", omittingEmptySubsequences: true)
@@ -83,6 +92,11 @@ func pairedTokenHashes(forUser user: String = NSUserName()) -> Set<String> {
         }
     }
     return hashes
+}
+
+/// The same, for counting and display: a record that could not be read counts as none.
+func pairedTokenHashes(forUser user: String = NSUserName()) -> Set<String> {
+    readPairedTokenHashes(forUser: user) ?? []
 }
 
 func publicKeyHashes(forTokenID tokenID: String) -> (hashes: Set<String>, status: OSStatus) {
@@ -106,10 +120,15 @@ func publicKeyHashes(forTokenID tokenID: String) -> (hashes: Set<String>, status
 }
 
 /// Compares the certificates on a token with the current account's paired identities.
-func verifyToken(_ tokenID: String) -> (result: Verification, status: OSStatus) {
+///
+/// `.unmatched` is returned only when both sides were read: the token's certificates and the
+/// account's paired identities. If either could not be read the answer is `.unreadable`.
+/// `pairingListReadable` is false when it was the account's side that failed.
+func verifyToken(_ tokenID: String) -> (result: Verification, status: OSStatus, pairingListReadable: Bool) {
     let (hashes, status) = publicKeyHashes(forTokenID: tokenID)
-    if hashes.isEmpty { return (.unreadable, status) }
-    return (pairedTokenHashes().isDisjoint(with: hashes) ? .unmatched : .matched, status)
+    if hashes.isEmpty { return (.unreadable, status, true) }
+    guard let paired = readPairedTokenHashes() else { return (.unreadable, status, false) }
+    return (paired.isDisjoint(with: hashes) ? .unmatched : .matched, status, true)
 }
 
 /// Undocumented interface 2 of 3: the `CGSSessionScreenIsLocked` key of the public

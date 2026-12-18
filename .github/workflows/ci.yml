@@ -130,7 +130,7 @@ jobs:
       - name: Theorems depend only on Lean's standard axioms
         working-directory: lean
         run: |
-          THEOREMS="S1_no_lock_while_paired_key_present S2_no_match_no_lock step_authorized_and_safe pending_survives_or_locks armed_survives_or_locks pending_removal_has_locking_timer owed_lock_is_never_dropped wake_then_settle_locks debounce_locks wakeSettle_locks lock_unavailable_never_locks step_tracked step_timersOK matched_answer_arms known_key_arms_while_unreadable stale_answer_changes_nothing recheck_covers_every_present_key"
+          THEOREMS="S1_no_lock_while_paired_key_present S2_no_match_no_lock step_authorized_and_safe pending_survives_or_locks armed_survives_or_locks pending_removal_has_locking_timer owed_lock_is_never_dropped wake_then_settle_locks debounce_locks wakeSettle_locks lock_unavailable_never_locks step_tracked step_timersOK matched_answer_arms known_key_arms_while_unreadable stale_answer_changes_nothing recheck_covers_every_present_key recheck_disarms_on_second_unmatched recheck_first_unmatched_keeps_armed recheck_other_answers_keep_armed recheck_ignores_absent_or_stale recheck_never_locks_or_touches_pending armed_lost_only_for_a_stated_reason"
           cp WalkAwayCore.lean AxiomCheck.lean
           COUNT=0
           for T in $THEOREMS; do
