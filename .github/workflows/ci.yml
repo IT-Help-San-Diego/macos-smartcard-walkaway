@@ -12,7 +12,8 @@ jobs:
   build-and-verify:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v6
+      # Pinned to an exact commit (v6.1.0) so a moved tag cannot change what CI runs.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
 
       - name: Lint shell scripts
         run: bash -n scripts/*.sh
@@ -20,24 +21,136 @@ jobs:
       - name: Lint MDM configuration profile
         run: plutil -lint profiles/ITHelp-ScreenSaver-ImmediateLock.mobileconfig
 
-      - name: Compile SmartCardGuard (SwiftPM Swift 6 + swiftc -warnings-as-errors)
-        run: |
-          swift build -c release
-          mkdir -p build
-          swiftc -O -warnings-as-errors src/SmartCardGuard.swift -o build/ithelp-smartcard-guard
-          ./build/ithelp-smartcard-guard --version
-          ./build/ithelp-smartcard-guard --status --json || true
+      - name: Build (Swift 6, warnings are errors)
+        run: swift build -c release -Xswiftc -warnings-as-errors
 
-      - name: Verify provision-key.sh refuses missing --serial
+      - name: Unit tests and bounded exhaustive check of the lock decisions
+        run: swift test 2>&1 | tee test.log && grep -E 'Exhaustive check|Random check' test.log
+
+      - name: Status command reports a guard that is not running
+        run: |
+          BIN="$(swift build -c release --show-bin-path)/ithelp-smartcard-guard"
+          "$BIN" --version
+          set +e
+          "$BIN" --status --json
+          CODE=$?
+          set -e
+          if [ "$CODE" -ne 3 ]; then
+            echo "ERROR: expected exit code 3 (AGENT_NOT_RUNNING) with no guard running, got $CODE"
+            exit 1
+          fi
+
+      - name: Unknown options are refused, never treated as "start the guard"
+        run: |
+          BIN="$(swift build -c release --show-bin-path)/ithelp-smartcard-guard"
+          set +e
+          "$BIN" --no-such-option
+          CODE=$?
+          set -e
+          if [ "$CODE" -ne 64 ]; then
+            echo "ERROR: expected exit code 64 for an unknown option, got $CODE"
+            exit 1
+          fi
+
+      - name: Private clipboard option puts the text on the real clipboard
+        run: |
+          BIN="$(swift build -c release --show-bin-path)/ithelp-smartcard-guard"
+          "$BIN" --version | grep -q "copy-secret"
+          printf 'ci-dummy-value-1234' | "$BIN" --copy-secret
+          GOT="$(pbpaste)"
+          printf '' | pbcopy
+          if [ "$GOT" != "ci-dummy-value-1234" ]; then
+            echo "ERROR: clipboard held '$GOT' after --copy-secret"
+            exit 1
+          fi
+
+      - name: Provisioning decisions, against stand-in tools
+        run: ./scripts/test-provision-flow.sh
+
+      - name: Installer decisions, against stand-in tools
+        run: ./scripts/test-install-flow.sh
+
+      - name: Status command says whether the guard is installed and switched off
+        run: |
+          BIN="$(swift build -c release --show-bin-path)/ithelp-smartcard-guard"
+          "$BIN" --status --json | tee status.json || true
+          grep -q '"installed" : false' status.json
+          grep -Eq '"launchd_disabled" : "(yes|no|unknown)"' status.json
+          grep -Eq '"launchd_loaded" : "(yes|no|unknown)"' status.json
+          "$BIN" --status | sed -n '2p' | grep -q "is not installed"
+
+      - name: Nothing in the product runs sfltool (it asks for administrator rights)
+        run: |
+          if grep -rn "sfltool" Sources scripts/install.sh scripts/provision-key.sh scripts/uninstall.sh | grep -v "//" | grep -v "^[^:]*:[0-9]*:[[:space:]]*#"; then
+            echo "ERROR: a product file runs or mentions sfltool outside a comment"
+            exit 1
+          fi
+
+      - name: Verify provision-key.sh stops when no key is found
         run: |
           if YKMAN=/usr/bin/true ./scripts/provision-key.sh >/dev/null 2>&1; then
-            echo "ERROR: provision-key.sh succeeded without --serial"
+            echo "ERROR: provision-key.sh carried on with no YubiKey found"
             exit 1
           fi
 
       - name: Verify zero hardcoded home paths
         run: |
-          if grep -rnE '/Users/[a-zA-Z0-9_-]+' src/ scripts/ profiles/ docs/ README.md; then
+          if grep -rnE '/Users/[a-zA-Z0-9_-]+' Sources/ Tests/ lean/ scripts/ profiles/ docs/ README.md; then
             echo "ERROR: Hardcoded macOS user path found in repository files"
             exit 1
           fi
+
+  lean-proof:
+    runs-on: ubuntu-latest
+    steps:
+      # Pinned to an exact commit (v6.1.0) so a moved tag cannot change what CI runs.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+
+      - name: Install elan and the pinned Lean 4 toolchain
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Type-check the model and its proofs (no sorry)
+        working-directory: lean
+        run: |
+          # A `sorry` makes Lean print a warning, and shows up as `sorryAx` in the axiom step below,
+          # so the word itself is not searched for (the file's own comments use it).
+          if grep -nE '^\s*axiom\s+' WalkAwayCore.lean; then
+            echo "ERROR: custom axiom declared in WalkAwayCore.lean"
+            exit 1
+          fi
+          lean --version   # first call downloads the pinned toolchain; keep that chatter out of the check
+          lean WalkAwayCore.lean 2>&1 | tee check.log
+          if [ -s check.log ]; then
+            echo "ERROR: Lean reported errors or warnings (shown above)"
+            exit 1
+          fi
+
+      - name: Theorems depend only on Lean's standard axioms
+        working-directory: lean
+        run: |
+          THEOREMS="S1_no_lock_while_paired_key_present S2_no_match_no_lock step_authorized_and_safe pending_survives_or_locks armed_survives_or_locks pending_removal_has_locking_timer owed_lock_is_never_dropped wake_then_settle_locks debounce_locks wakeSettle_locks lock_unavailable_never_locks step_tracked step_timersOK matched_answer_arms known_key_arms_while_unreadable stale_answer_changes_nothing recheck_covers_every_present_key"
+          cp WalkAwayCore.lean AxiomCheck.lean
+          COUNT=0
+          for T in $THEOREMS; do
+            echo "#print axioms WalkAwayCore.$T" >> AxiomCheck.lean
+            COUNT=$((COUNT + 1))
+          done
+          lean AxiomCheck.lean | tee axioms.txt
+          test "$(grep -c 'depends on axioms\|does not depend on any axioms' axioms.txt)" -eq "$COUNT"
+          if grep -o '\[.*\]' axioms.txt | tr -d '[] ' | tr ',' '\n' | grep -vxE 'propext|Quot\.sound|Classical\.choice'; then
+            echo "ERROR: a theorem depends on a non-standard axiom (listed above)"
+            exit 1
+          fi
+
+      - name: Record a trace of real Swift GuardCore calls
+        run: |
+          swift --version
+          WALKAWAY_TRACE_OUT="$PWD/lean/trace.txt" swift test --filter DifferentialTraceTests 2>&1 | tee trace.log
+          grep -E 'Differential trace: [0-9]+ handle' trace.log
+          test -s lean/trace.txt
+
+      - name: Replay the Swift trace through the Lean model
+        working-directory: lean
+        run: lean --run WalkAwayCore.lean trace.txt

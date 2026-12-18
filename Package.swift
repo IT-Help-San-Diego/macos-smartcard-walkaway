@@ -11,10 +11,10 @@ let package = Package(
         .executable(name: "ithelp-smartcard-guard", targets: ["SmartCardGuard"]),
     ],
     targets: [
-        .executableTarget(
-            name: "SmartCardGuard",
-            path: "src",
-            sources: ["SmartCardGuard.swift"]
-        ),
+        // Pure decision logic: no AppKit, no CryptoTokenKit, no clock. Fully unit-tested.
+        .target(name: "WalkAwayCore"),
+        // macOS shell: token watcher, lock call, menu bar, status file.
+        .executableTarget(name: "SmartCardGuard", dependencies: ["WalkAwayCore"]),
+        .testTarget(name: "WalkAwayCoreTests", dependencies: ["WalkAwayCore"]),
     ]
 )
