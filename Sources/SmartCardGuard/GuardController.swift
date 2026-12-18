@@ -39,8 +39,11 @@ private func glyphImage(symbol: String, side: CGFloat) -> NSImage {
         if let glyph = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(config) {
             let size = glyph.size
+            // The open lock's raised shackle sticks out to the right, so centring the whole
+            // shape leaves its body right of centre (seen on the owner's Mac). Nudge it back.
+            let nudge: CGFloat = name == "lock.open" ? -side * 0.06 : 0
             glyph.draw(in: NSRect(
-                x: rect.minX + side / 2 - size.width / 2, y: rect.midY - size.height / 2,
+                x: rect.minX + side / 2 - size.width / 2 + nudge, y: rect.midY - size.height / 2,
                 width: size.width, height: size.height))
         }
         return true
@@ -358,12 +361,19 @@ final class GuardController: NSObject {
             button.image?.accessibilityDescription = shown.headline
             // Spaced capitals in the system's monospaced face, like the read-outs other
             // menu-bar tools use. A plain semibold word looked heavy and generic beside them.
-            button.attributedTitle = NSAttributedString(
+            let title = NSMutableAttributedString(
                 string: state.menuWord.uppercased(),
                 attributes: [
                     .font: NSFont.monospacedSystemFont(ofSize: 12.5, weight: .semibold),
                     .kern: 1.1,
                 ])
+            // A space in a monospaced face is as wide as a letter, which left a hole in the
+            // middle of "NO KEY" (seen on the owner's Mac). Pull each space in.
+            let plain = title.string as NSString
+            for index in 0..<plain.length where plain.character(at: index) == 32 {
+                title.addAttribute(.kern, value: -2.6, range: NSRange(location: index, length: 1))
+            }
+            button.attributedTitle = title
             button.wantsLayer = true
             button.layer?.borderWidth = 0
             if ringLayer == nil, let host = button.layer {
