@@ -295,10 +295,20 @@ This is the fix for known weakness 11 as it stood up to 0.3.2: a key un-paired w
 - The Lean file type-checks with no output. `#print axioms` on the 23 listed theorems reports only `propext`, `Quot.sound` and `Classical.choice`.
 - The replay agrees on 137,105 calls, and the eight planted bugs above each break it.
 
+**Run on the owner's Mac at `3d06c40` (18 Dec 2026; terminal output, guard log and screenshots read directly; times are UTC). One run of each:**
+
+- `install.sh` on the branch printed `Installed ithelp-smartcard-guard 0.4.0` and ended `ARMED`. The log has the guard armed at 17:41:25.797.
+- **Un-pair while armed.** `sudo sc_auth unpair -u <user> -h <hash>` returned with no output; the terminal prompt shows 09:43 local when it was started. Log: 17:44:04.684 "was read and did not match a paired identity. Still armed; checking once more before disarming", then 17:44:06.763 "DISARMED: pulling it will NOT lock", 2.08 s later. Screenshots three seconds apart show the menu bar going from the green ring and `ARMED` to an amber ring with a warning triangle and `UNARMED`. `--status` afterwards: `UNARMED_KEY_NOT_PAIRED`, `armed_keys: 0`, `paired_identity_count: 0`.
+- **How long it took is bounded, not measured.** The second at which the un-pair completed was not recorded, only the minute, so the delay was under about 65 s. The looks are not exactly 30 s apart: one was due at 17:43:55.8 by the arming time and came at 17:44:04.7, about 1.8 s late per 30 s cycle. The cause is not established (timer slack in `Task.sleep` is a guess). So the worst case after an un-pair is nearer 35 s than 32 s.
+- **Pulling the disarmed key.** Four screenshots over 13 s (18:14:45 to 18:14:58) show the plain ring and `NO KEY` with the desktop in view. The log has no line between 17:44:06 and 18:17:13: no removal, no lock.
+- **Plugging it back in, and pairing again.** The menu bar showed an amber ring with an hourglass and `CHECKING`. macOS itself put up its "SmartCard Pairing" notice. After **Pair** it asked, in this order (screenshots): "Do you want to connect the inserted SmartCard with the current user?"; Touch ID or the account password; the card's PIN; the login keychain password. Log: 18:17:13.720 "not paired ... checking again every 30 s" (the two minutes of fast polling ran out while the dialogs were open), then 18:17:45.417 `ARMED`, on the next 30 s look. `--status`: `ARMED`, `paired_identity_count: 1`.
+- **An ordinary pull afterwards.** Log: 18:19:13.894 "Lock confirmed"; 18:19:18.381 `ARMED ... (verified earlier in this session)` with the key back in at the lock screen; the display wake was asked for twice. The removal and `LOCKING` lines were outside the five lines pasted, so no lock time is recorded for 0.4.0. How the owner unlocked afterwards was not reported.
+
 **Not established:**
 
-- Nothing in this section has run on a Mac. The shell changes (`SystemProbe.swift`, `GuardController.swift`) compile only on macOS; CI is the first compile.
-- That an un-pair on a real Mac reads as "not paired" through `SecItemCopyMatching` and Open Directory within one look. The 17 Dec run showed a restarted guard reading it that way; the 30 s look has not been seen doing so.
+- Anything above a second time, on a second Mac, or with the key not behind the dock.
+- That the shell's new "could not read the pairing list" path does what the code says. It needs an Open Directory failure, which was not produced.
+- A re-check answering behind the lock screen for longer than 30 s, a re-scan of an armed key from the menu, and a key un-paired while the Mac sleeps. Covered by the unit tests and the model only.
 - What the 30 s look costs. It is one certificate query and one Open Directory query per armed key. The unarmed look has done the same since 0.2; idle CPU has not been measured with the armed one.
 - The log line for an armed key behind the lock screen: each lock that lasts over 30 s will add one "certificates not readable yet" line. Expected from the code, not seen.
 
@@ -308,8 +318,8 @@ Each line is a claim the code makes that no test or person has confirmed. Cheape
 
 | Not established | Test |
 |---|---|
-| The amber, red and uncoloured menu-bar states; the welcome dialog; the lock-not-confirmed dialog; the wording of the Quit dialog. Only the green armed item and the Check Setup window have been seen | Unlock with the key out and look at the menu bar; unpair and re-plug for amber; take a screenshot of the Quit dialog |
-| The 30 s look at an armed key (0.4.0): that a key un-paired while armed shows `Unarmed` within about 35 s, that pulling it then does not lock, and that pairing it again arms it | With the key in and armed, un-pair it and watch the menu bar; read the log |
+| The red menu-bar states (`Lock off`, `Check lock`), the amber `Locking` state, the welcome dialog, the lock-not-confirmed dialog, and the wording of the Quit dialog. Seen so far: green `Armed`, plain `No key`, amber `Unarmed` and amber `Checking` (section 3f), and the Check Setup window | Take a screenshot of the Quit dialog; the red states cannot be forced safely |
+| "Re-scan Keys" on an armed key (0.4.0), and the time from an un-pair to `Unarmed` measured to the second | Note the clock second when the un-pair returns; choose Re-scan Keys with an armed key and read the log |
 | What happens when a lock is NOT confirmed. Every pull logged so far was confirmed, so the `Check lock` path has never run on a Mac | Cannot be forced safely; watch for it |
 | Sleep behaviour on real hardware (reported and unreported removals, dock re-enumeration on wake) | Sleep with the key in, pull it, wake; repeat docked; read the log |
 | The AES192 branch of `provision-key.sh` on a real key | Run it on a firmware 5.4+ key (a YubiKey 5C NFC with 5.8) |
