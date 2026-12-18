@@ -31,10 +31,10 @@ echo "launchctl $*" >> "$STUB/log"
 case "$1" in
     print)
         # An old copy can take a moment to go: each look uses up one "still there" token.
-        if [[ -s "$STUB/lingering" ]]; then sed -i '1d' "$STUB/lingering"; exit 0; fi
+        if [[ -s "$STUB/lingering" ]]; then tail -n +2 "$STUB/lingering" > "$STUB/lingering.next"; mv "$STUB/lingering.next" "$STUB/lingering"; exit 0; fi
         # The person switches it back on after a few looks.
         if [[ -e "$STUB/returns" ]]; then
-            if [[ -s "$STUB/returns" ]]; then sed -i '1d' "$STUB/returns"; exit 1; fi
+            if [[ -s "$STUB/returns" ]]; then tail -n +2 "$STUB/returns" > "$STUB/returns.next"; mv "$STUB/returns.next" "$STUB/returns"; exit 1; fi
             rm -f "$STUB/returns"; : > "$STUB/loaded"; : > "$STUB/running"
         fi
         [[ -e "$STUB/loaded" ]] ;;
