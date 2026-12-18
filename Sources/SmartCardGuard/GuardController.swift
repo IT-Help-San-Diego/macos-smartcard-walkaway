@@ -167,7 +167,6 @@ final class GuardController: NSObject {
 
     private struct Presentation {
         var symbol: String
-        var badge: String   // short words shown next to the icon when attention is needed
         var headline: String
         var detail: String
     }
@@ -176,46 +175,46 @@ final class GuardController: NSObject {
         switch state {
         case .armed(let count):
             return Presentation(
-                symbol: "lock.shield.fill", badge: "",
+                symbol: "lock.shield.fill",
                 headline: "Armed. Pull your key to lock.",
                 detail: count == 1 ? "Your paired key is plugged in." : "\(count) paired keys are plugged in.")
         case .locking:
             return Presentation(
-                symbol: "lock.rotation", badge: "Locking",
+                symbol: "lock.rotation",
                 headline: "Key removed. Locking…", detail: "Plug it back in right away to cancel.")
         case .checking:
             return Presentation(
-                symbol: "hourglass", badge: "Checking",
+                symbol: "hourglass",
                 headline: "Checking your key…",
                 detail: "Not armed yet. This normally takes a few seconds.")
         case .awaitingUnlock:
             return Presentation(
-                symbol: "lock.open", badge: "Unarmed",
+                symbol: "lock.open",
                 headline: "Not armed. Unlock to finish checking this key.",
                 detail: "Keys can only be checked while the screen is unlocked.")
         case .keyUnreadable:
             return Presentation(
-                symbol: "exclamationmark.triangle", badge: "Unarmed",
+                symbol: "exclamationmark.triangle",
                 headline: "Not armed. This key could not be read.",
                 detail: "Unplug it and plug it back in, or choose Re-scan Keys.")
         case .keyUnpaired:
             return Presentation(
-                symbol: "exclamationmark.triangle", badge: "Unarmed",
+                symbol: "exclamationmark.triangle",
                 headline: "Not armed. This key is not paired with your account.",
                 detail: "Pulling it will not lock this Mac. See Check Setup…")
         case .noKey:
             return Presentation(
-                symbol: "lock.open", badge: "",
+                symbol: "lock.open",
                 headline: "Unarmed. No paired key plugged in.",
                 detail: "Plug in your paired key to arm. Touch ID and your Mac login password always work.")
         case .lockUnavailable:
             return Presentation(
-                symbol: "xmark.octagon.fill", badge: "Lock off",
+                symbol: "xmark.octagon.fill",
                 headline: "Disabled. This macOS version has no usable lock function.",
                 detail: "Pulling your key will NOT lock this Mac. Lock with Control-Command-Q.")
         case .lockFailed:
             return Presentation(
-                symbol: "xmark.octagon.fill", badge: "Check lock",
+                symbol: "xmark.octagon.fill",
                 headline: "The last walk-away lock could not be confirmed.",
                 detail: "Choose Check Setup… to see what needs attention.")
         }
@@ -278,6 +277,7 @@ final class GuardController: NSObject {
         let shown = presentation(for: state)
 
         if let button = statusItem?.button {
+            let word: String
             if let base = NSImage(systemSymbolName: shown.symbol, accessibilityDescription: shown.headline) {
                 // Larger and heavier than the system default so it can be found in a full menu
                 // bar, and coloured by state (asked for by the owner, who has low vision).
@@ -289,11 +289,16 @@ final class GuardController: NSObject {
                 let image = base.withSymbolConfiguration(config) ?? base
                 image.isTemplate = (colour == nil)
                 button.image = image
-                button.title = shown.badge.isEmpty ? "" : " \(shown.badge)"
+                word = " \(state.menuWord)"
             } else {
                 button.image = nil
-                button.title = shown.badge.isEmpty ? "Guard" : shown.badge
+                word = state.menuWord
             }
+            // The word is always shown, bold, in the icon's colour. The owner asked for the
+            // item to use its space: a lone small shield was lost among other menu-bar items.
+            var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 14)]
+            if let colour = menuBarColour(for: state.tint) { attributes[.foregroundColor] = colour }
+            button.attributedTitle = NSAttributedString(string: word, attributes: attributes)
             button.toolTip = "Walk-Away Guard: \(shown.headline)"
         }
         stateMenuItem?.title = shown.headline

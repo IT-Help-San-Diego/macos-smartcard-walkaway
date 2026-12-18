@@ -31,4 +31,20 @@ final class StatusTintTests: XCTestCase {
         }
         XCTAssertEqual(DisplayState.noKey.tint, .resting)
     }
+
+    /// Every state shows a word, and only the armed state shows "Armed".
+    func testEveryStateHasAWordAndOnlyArmedSaysArmed() {
+        for state in everyState {
+            XCTAssertFalse(state.menuWord.isEmpty, "\(state.code)")
+            XCTAssertEqual(state.menuWord == "Armed", state.code == "ARMED", "\(state.code)")
+        }
+    }
+
+    /// A word that reads as "safe" never sits beside a colour that is not green.
+    func testNoUnarmedStateBorrowsTheArmedWordOrColour() {
+        for state in everyState where state.code != "ARMED" {
+            XCTAssertNotEqual(state.tint, .protecting, "\(state.code)")
+            XCTAssertFalse(state.menuWord.lowercased().hasPrefix("armed"), "\(state.code)")
+        }
+    }
 }

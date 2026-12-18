@@ -195,6 +195,10 @@ Terminal output and screenshots read directly. One run. The key went through the
 
 **Changed afterwards, at the owner's request (he has low vision and could not pick the icon out of a full menu bar):** the menu-bar icon is larger and heavier, and coloured by state: green when armed, amber when a key is in but the guard is not armed or a lock is under way, red when the lock cannot be relied on, and uncoloured when no paired key is in. Three tests fix the rule that green means armed and nothing else. The drawing code runs only on macOS and has not been seen on a screen yet.
 
+**Seen on the Mac at `99b612c` (screenshot read directly):** the shield is green and larger than before. The owner's judgement, next to a neighbouring menu-bar item that fills its space with text: still too small to find. He also reports that pulling the key and plugging it back in "within ten seconds", while the screens were going dark, left the screens dark; a later pull and re-plug behaved normally. The guard's log for that moment has not been read, so the cause is not known.
+
+**Changed in response to the first point:** every state now shows a word beside the icon, in bold and in the icon's colour: `Armed`, `No key`, `Checking`, `Locking`, `Unarmed`, `Lock off`, `Check lock`. The words live in the core with tests that every state has one and only the armed state says `Armed`. Not yet seen on a screen.
+
 ## 4. Not yet run by anyone
 
 Each line is a claim the code makes that no test or person has confirmed. Cheapest test first.

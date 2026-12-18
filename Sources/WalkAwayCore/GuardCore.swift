@@ -110,6 +110,21 @@ public enum DisplayState: Equatable, Sendable {
         }
     }
 
+    /// The word shown beside the menu-bar icon. Every state has one, so the icon never has to
+    /// be recognised by shape or colour alone, and "Armed" is shown when armed and at no other
+    /// time (see the tests).
+    public var menuWord: String {
+        switch self {
+        case .armed: return "Armed"
+        case .locking: return "Locking"
+        case .checking: return "Checking"
+        case .awaitingUnlock, .keyUnreadable, .keyUnpaired: return "Unarmed"
+        case .noKey: return "No key"
+        case .lockUnavailable: return "Lock off"
+        case .lockFailed: return "Check lock"
+        }
+    }
+
     /// Stable machine-readable name used by `--status` and the state file.
     public var code: String {
         switch self {
