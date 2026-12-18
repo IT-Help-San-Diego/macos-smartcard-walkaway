@@ -343,6 +343,12 @@ final class GuardController: NSObject {
         alert.messageText = title
         alert.informativeText = text
         alert.alertStyle = style
+        // The guard is a bare program, not an app bundle, so macOS would show a generic folder
+        // as the dialog's icon (seen in a screenshot of a real run). Use a shield instead.
+        if let shield = NSImage(systemSymbolName: "lock.shield.fill", accessibilityDescription: "Walk-Away Guard") {
+            let config = NSImage.SymbolConfiguration(pointSize: 48, weight: .regular)
+            alert.icon = shield.withSymbolConfiguration(config) ?? shield
+        }
         for button in buttons {
             alert.addButton(withTitle: button)
         }

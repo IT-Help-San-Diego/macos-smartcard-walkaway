@@ -111,7 +111,11 @@ The reviewer also pointed out that a clean run on a Mac with no other pairing ca
 - Pairing was detected by this key's identity hash.
 - **A defect was visible in the output:** the script printed "Paired." and "Try it now: pull the key and the screen locks" directly above the guard's own status, `UNARMED_KEY_NOT_PAIRED`. The script asked the guard four seconds after pairing; the guard had stopped its fast polling by then and re-checks every 30 s. For up to half a minute the script's instruction was false. The script now waits for the guard to report `ARMED` before saying "try it now", and says plainly when it has not armed.
 - The script also printed "If no dialog appeared..." although pairing went through, because `sc_auth pairing_ui -f` returned a non-zero status. Why it does is not known. The hint is now printed as a hint, not as a failure.
-- Whether the guard did arm afterwards on this run is not shown by the output received.
+- The guard log for the run confirms the cause: started with no pairing; logged "not paired ... checking again every 30 s" 128 s after starting (its fast polling had run out while the dialogs were open); armed 32 s later on the 30 s recheck.
+- The first pull after that locked: request 0.474 s after the removal was reported, screen reported locked at 0.604 s. `--status` then showed `ARMED`, `last_lock_confirmed: true`. That is the fourth confirmed lock on this Mac and the first after a clean install.
+- That session's log has two removals and two insertions with no threading warning (three of each in total since the fix).
+- `sc_auth identities` shows the new certificate names (`<user> YubiKey 14421404`, and `... key management`).
+- Screenshots of the run were read: the menu bar showed `Checking`, then `Unarmed` during pairing, and the welcome dialog appeared once armed. The dialog's icon was a generic folder; it is now a shield (compiled in CI, not yet seen on screen).
 
 ## 4. Not yet run by anyone
 
