@@ -153,7 +153,13 @@ The flow test cannot see whether the real `ykman` still prints anything after it
 - **Changed in response:** nothing in the product calls `sfltool` any more (CI and the installer test both fail if it comes back). The reader for its output and its eight tests are removed. `install.sh` no longer tries to read the switch. It uses what it can see without privileges: the guard is kept alive, so if its start-up file is installed and launchd does not have it loaded, macOS or the person stopped it. In that case the installer starts nothing, says the usual reason is the Login Items switch, and waits up to two minutes for the person to switch it on; if the guard does not come back it stops and changes nothing. The automatic `launchctl enable` is gone too. `--status` reports `launchd_loaded`.
 - `scripts/test-install-flow.sh`: 39 checks over 10 situations against stand-ins. Three planted bugs were each caught, including the override itself and a call to `sfltool`.
 - **Not covered:** a guard that is running although its switch is off, which is the state those two installer runs left behind. Nothing this project is willing to run can see that. It ends at the next log-out, after which the guard is not loaded and the installer's check applies.
-- **Not yet run on the Mac:** the new installer behaviour.
+- **Run on the Mac at `9ef8a86` (terminal output and screenshots read directly):**
+  - With the switch OFF and the guard still running from the earlier buggy run, `install.sh` did an ordinary install and ended `ARMED`. This is the documented gap: a guard already running with its switch off cannot be seen.
+  - After logging out and in with the switch OFF, System Settings showed "Not running in background" and the shield was absent from the menu bar. So the switch does win at the next login; the earlier override lasted only for that login session.
+  - `install.sh` then printed "The walk-away guard is installed, but macOS is not running it", pointed at Login Items with the "not in the top list, scroll down" hint, and waited. When the owner switched the guard on, it printed "It is running again. Carrying on." and finished `ARMED`.
+  - No administrator or Touch ID prompt is visible in the screenshots or mentioned by the owner for this run. He was not asked to confirm that in so many words.
+  - A screenshot of the login window after the log-out shows the field labelled `PIN` with the line "Your PIN is required to enable Touch ID", key plugged in. That is the first direct evidence here of what the login window asks for; it was a log-out, not a restart.
+  - One run.
 
 ## 4. Not yet run by anyone
 
