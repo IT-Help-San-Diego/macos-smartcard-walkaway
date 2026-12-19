@@ -312,18 +312,40 @@ This is the fix for known weakness 11 as it stood up to 0.3.2: a key un-paired w
 - What the 30 s look costs. It is one certificate query and one Open Directory query per armed key. The unarmed look has done the same since 0.2; idle CPU has not been measured with the armed one.
 - The log line for an armed key behind the lock screen: each lock that lasts over 30 s will add one "certificates not readable yet" line. Expected from the code, not seen.
 
+## 3g. After the 0.4.0 release (18 Dec 2026)
+
+**Seen on the owner's Mac on 0.4.0 from `main` (`74a6696`; terminal output, guard log and a screenshot read directly):**
+
+- `install.sh` on `main` printed `Installed ithelp-smartcard-guard 0.4.0` and `--status` gave `ARMED`, `agent_version: 0.4.0`.
+- **"Re-scan Keys" with the key armed and paired.** The log has `Re-scan requested from the menu.` at 19:11:03.248 and nothing after it; the owner states the menu bar stayed `ARMED`. This shows a re-scan of a paired, armed key does no harm. It does not show a re-scan catching an un-paired key.
+- **The Quit dialog.** The wording is as written. Two faults were visible. Neither button was highlighted, although the author had told the owner that Cancel would be: macOS gives a button titled "Cancel" the Escape key, and with Cancel first no button was left as the default. And the start command was broken across two lines in the middle of a word (`gui/501/tech.it-` / `help.smartcard-guard`), in text that cannot be selected or copied.
+
+- **Quit, log out, log in.** Log (UTC, 19 Dec): 05:10:30.547 "Quit from the menu by the person at this Mac"; 05:11:19.965 `0.4.0 started for user=...`, 49 s later, after a log out and log in with the key left in; 05:11:20.215 `ARMED`. `--status` afterwards: `ARMED`, a new process id, `agent_started_at: 2026-12-19T05:11:19Z`. The owner was told not to start it by hand, and the log has no line between the quit and the start. One run. A restart, as opposed to a log out, was not tried in this state.
+
+**Changed in 0.4.1, in response:** Cancel is set as the default button explicitly, and choosing Quit Guard copies the start command to the clipboard; the dialog says so. Only the dialog changed. Why no button was highlighted in 0.4.0 is the author's reading of Apple's `NSAlert` behaviour, not something checked against Apple's documentation.
+
+**0.4.1 seen on the owner's Mac at `53b0c00` (19 Dec 2026 UTC; terminal output, guard log and screenshots read directly):**
+
+- `install.sh` on the branch printed `Installed ithelp-smartcard-guard 0.4.1` and ended `ARMED`.
+- **The dialog.** Screenshot: Cancel is the highlighted button, on the right; Quit Guard is plain; the new line about the clipboard is there. The dialog came out wider than the 0.4.0 one and the start command is on one line. Why it is wider is not known, and it is not relied on.
+- **Return.** The owner pressed Return; a screenshot 29 s after the first shows the dialog gone and the menu bar still `ARMED`, and he states it worked as expected. The log has no quit line at that time.
+- **Quit Guard and the clipboard.** Log: 05:18:11.555 "Quit from the menu". The owner pasted into Terminal; the terminal shows `launchctl kickstart gui/501/tech.it-help.smartcard-guard`, exactly the command. Log: 05:18:52.982 `0.4.1 started`, 05:18:53.011 `ARMED`.
+- **The login window after a log out, key in** (screenshot from the quit, log out, log in run above): the field is labelled `PIN`, with "Your PIN is required to enable Touch ID" under it.
+
+One run of each. Escape in the dialog was not tried.
+
 ## 4. Not yet run by anyone
 
 Each line is a claim the code makes that no test or person has confirmed. Cheapest test first.
 
 | Not established | Test |
 |---|---|
-| The red menu-bar states (`Lock off`, `Check lock`), the amber `Locking` state, the welcome dialog, the lock-not-confirmed dialog, and the wording of the Quit dialog. Seen so far: green `Armed`, plain `No key`, amber `Unarmed` and amber `Checking` (section 3f), and the Check Setup window | Take a screenshot of the Quit dialog; the red states cannot be forced safely |
-| "Re-scan Keys" on an armed key (0.4.0), and the time from an un-pair to `Unarmed` measured to the second | Note the clock second when the un-pair returns; choose Re-scan Keys with an armed key and read the log |
+| The red menu-bar states (`Lock off`, `Check lock`), the amber `Locking` state, the welcome dialog, and the lock-not-confirmed dialog. Seen so far: green `Armed`, plain `No key`, amber `Unarmed` and amber `Checking` (section 3f), the Check Setup window, and the 0.4.0 Quit dialog (section 3g) | The red states cannot be forced safely |
+| "Re-scan Keys" catching an un-paired armed key (0.4.0), and the time from an un-pair to `Unarmed` measured to the second | Note the clock second when the un-pair returns; un-pair, then choose Re-scan Keys at once and read the log |
 | What happens when a lock is NOT confirmed. Every pull logged so far was confirmed, so the `Check lock` path has never run on a Mac | Cannot be forced safely; watch for it |
 | Sleep behaviour on real hardware (reported and unreported removals, dock re-enumeration on wake) | Sleep with the key in, pull it, wake; repeat docked; read the log |
 | The AES192 branch of `provision-key.sh` on a real key | Run it on a firmware 5.4+ key (a YubiKey 5C NFC with 5.8) |
-| That the guard starts by itself at the next login after being quit from its menu | Quit it, log out, log in, look for the menu-bar item |
+| That the guard starts by itself after a restart (not a log out) when it was quit from its menu. After a log out it does (section 3g) | Quit it, restart, log in, look for the menu-bar item |
 | The four fixes in section 3b, and the pipe fix, in the situations they were written for | `launchctl disable` the running guard, then run `install.sh`: it should stop and change nothing |
 | The third look for a dark display, at 9 s | Not reachable on purpose so far; watch the log for "still dark 9 s later" |
 | The erase path of the guided start at the current head (it last ran at `98cabdf`, before the guided start existed) | Needs a key whose smart-card side can be erased |
