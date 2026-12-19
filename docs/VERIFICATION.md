@@ -320,6 +320,8 @@ This is the fix for known weakness 11 as it stood up to 0.3.2: a key un-paired w
 - **"Re-scan Keys" with the key armed and paired.** The log has `Re-scan requested from the menu.` at 19:11:03.248 and nothing after it; the owner states the menu bar stayed `ARMED`. This shows a re-scan of a paired, armed key does no harm. It does not show a re-scan catching an un-paired key.
 - **The Quit dialog.** The wording is as written. Two faults were visible. Neither button was highlighted, although the author had told the owner that Cancel would be: macOS gives a button titled "Cancel" the Escape key, and with Cancel first no button was left as the default. And the start command was broken across two lines in the middle of a word (`gui/501/tech.it-` / `help.smartcard-guard`), in text that cannot be selected or copied.
 
+- **Quit, log out, log in.** Log (UTC, 19 Dec): 05:10:30.547 "Quit from the menu by the person at this Mac"; 05:11:19.965 `0.4.0 started for user=...`, 49 s later, after a log out and log in with the key left in; 05:11:20.215 `ARMED`. `--status` afterwards: `ARMED`, a new process id, `agent_started_at: 2026-12-19T05:11:19Z`. The owner was told not to start it by hand, and the log has no line between the quit and the start. One run. A restart, as opposed to a log out, was not tried in this state.
+
 **Changed in 0.4.1, in response:** Cancel is set as the default button explicitly, and choosing Quit Guard copies the start command to the clipboard; the dialog says so. Only the dialog changed. This code compiles only on macOS and has not been seen on a screen. Why no button was highlighted is the author's reading of Apple's `NSAlert` behaviour, not something checked against Apple's documentation; the screenshot after the change is the test.
 
 ## 4. Not yet run by anyone
@@ -334,7 +336,7 @@ Each line is a claim the code makes that no test or person has confirmed. Cheape
 | What happens when a lock is NOT confirmed. Every pull logged so far was confirmed, so the `Check lock` path has never run on a Mac | Cannot be forced safely; watch for it |
 | Sleep behaviour on real hardware (reported and unreported removals, dock re-enumeration on wake) | Sleep with the key in, pull it, wake; repeat docked; read the log |
 | The AES192 branch of `provision-key.sh` on a real key | Run it on a firmware 5.4+ key (a YubiKey 5C NFC with 5.8) |
-| That the guard starts by itself at the next login after being quit from its menu | Quit it, log out, log in, look for the menu-bar item |
+| That the guard starts by itself after a restart (not a log out) when it was quit from its menu. After a log out it does (section 3g) | Quit it, restart, log in, look for the menu-bar item |
 | The four fixes in section 3b, and the pipe fix, in the situations they were written for | `launchctl disable` the running guard, then run `install.sh`: it should stop and change nothing |
 | The third look for a dark display, at 9 s | Not reachable on purpose so far; watch the log for "still dark 9 s later" |
 | The erase path of the guided start at the current head (it last ran at `98cabdf`, before the guided start existed) | Needs a key whose smart-card side can be erased |
