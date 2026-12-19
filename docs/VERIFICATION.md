@@ -322,7 +322,17 @@ This is the fix for known weakness 11 as it stood up to 0.3.2: a key un-paired w
 
 - **Quit, log out, log in.** Log (UTC, 19 Dec): 05:10:30.547 "Quit from the menu by the person at this Mac"; 05:11:19.965 `0.4.0 started for user=...`, 49 s later, after a log out and log in with the key left in; 05:11:20.215 `ARMED`. `--status` afterwards: `ARMED`, a new process id, `agent_started_at: 2026-12-19T05:11:19Z`. The owner was told not to start it by hand, and the log has no line between the quit and the start. One run. A restart, as opposed to a log out, was not tried in this state.
 
-**Changed in 0.4.1, in response:** Cancel is set as the default button explicitly, and choosing Quit Guard copies the start command to the clipboard; the dialog says so. Only the dialog changed. This code compiles only on macOS and has not been seen on a screen. Why no button was highlighted is the author's reading of Apple's `NSAlert` behaviour, not something checked against Apple's documentation; the screenshot after the change is the test.
+**Changed in 0.4.1, in response:** Cancel is set as the default button explicitly, and choosing Quit Guard copies the start command to the clipboard; the dialog says so. Only the dialog changed. Why no button was highlighted in 0.4.0 is the author's reading of Apple's `NSAlert` behaviour, not something checked against Apple's documentation.
+
+**0.4.1 seen on the owner's Mac at `53b0c00` (19 Dec 2026 UTC; terminal output, guard log and screenshots read directly):**
+
+- `install.sh` on the branch printed `Installed ithelp-smartcard-guard 0.4.1` and ended `ARMED`.
+- **The dialog.** Screenshot: Cancel is the highlighted button, on the right; Quit Guard is plain; the new line about the clipboard is there. The dialog came out wider than the 0.4.0 one and the start command is on one line. Why it is wider is not known, and it is not relied on.
+- **Return.** The owner pressed Return; a screenshot 29 s after the first shows the dialog gone and the menu bar still `ARMED`, and he states it worked as expected. The log has no quit line at that time.
+- **Quit Guard and the clipboard.** Log: 05:18:11.555 "Quit from the menu". The owner pasted into Terminal; the terminal shows `launchctl kickstart gui/501/tech.it-help.smartcard-guard`, exactly the command. Log: 05:18:52.982 `0.4.1 started`, 05:18:53.011 `ARMED`.
+- **The login window after a log out, key in** (screenshot from the quit, log out, log in run above): the field is labelled `PIN`, with "Your PIN is required to enable Touch ID" under it.
+
+One run of each. Escape in the dialog was not tried.
 
 ## 4. Not yet run by anyone
 
@@ -332,7 +342,6 @@ Each line is a claim the code makes that no test or person has confirmed. Cheape
 |---|---|
 | The red menu-bar states (`Lock off`, `Check lock`), the amber `Locking` state, the welcome dialog, and the lock-not-confirmed dialog. Seen so far: green `Armed`, plain `No key`, amber `Unarmed` and amber `Checking` (section 3f), the Check Setup window, and the 0.4.0 Quit dialog (section 3g) | The red states cannot be forced safely |
 | "Re-scan Keys" catching an un-paired armed key (0.4.0), and the time from an un-pair to `Unarmed` measured to the second | Note the clock second when the un-pair returns; un-pair, then choose Re-scan Keys at once and read the log |
-| The Quit dialog as changed in 0.4.1: Cancel highlighted, Return cancels, and the start command on the clipboard after Quit Guard | Open the dialog and take a screenshot; press Return; quit and paste into Terminal |
 | What happens when a lock is NOT confirmed. Every pull logged so far was confirmed, so the `Check lock` path has never run on a Mac | Cannot be forced safely; watch for it |
 | Sleep behaviour on real hardware (reported and unreported removals, dock re-enumeration on wake) | Sleep with the key in, pull it, wake; repeat docked; read the log |
 | The AES192 branch of `provision-key.sh` on a real key | Run it on a firmware 5.4+ key (a YubiKey 5C NFC with 5.8) |
